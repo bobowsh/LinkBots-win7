@@ -1,0 +1,10 @@
+# Build outputs, local inputs and scratch files are not part of the repository.
+dist/
+tmp/
+src/**/bin/
+src/**/obj/
+tests/**/bin/
+tests/**/obj/
+*.user
+*.suo
+.vs/
