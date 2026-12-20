@@ -39,10 +39,14 @@
   def(Array.prototype, 'with', function (index, value) {
     const a = Array.from(this); const i = index < 0 ? a.length + index : index; a[i] = value; return a;
   });
-  // Grouped collections (Chrome 117)
+  // Grouped collections (Chrome 117). The spec returns a null-prototype object, so keys such as
+  // "__proto__" or "toString" become ordinary own properties (an object literal would break).
   def(Object, 'groupBy', function (items, callback) {
-    const out = {}; let i = 0;
-    for (const it of items) { const k = callback(it, i++); (out[k] || (out[k] = [])).push(it); }
+    const out = Object.create(null); let i = 0;
+    for (const it of items) {
+      const k = callback(it, i++);
+      if (Object.prototype.hasOwnProperty.call(out, k)) out[k].push(it); else out[k] = [it];
+    }
     return out;
   });
   def(Map, 'groupBy', function (items, callback) {

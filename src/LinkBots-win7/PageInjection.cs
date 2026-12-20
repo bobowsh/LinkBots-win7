@@ -16,6 +16,7 @@ namespace LinkBotsWin7
     public static class PageInjection
     {
         private static readonly string PolyfillText = Read("polyfill.js");
+        private static readonly string CssFallbackText = Read("css-fallback.js");
         private static readonly string DesktopMarkerText = Read("desktop-marker.js");
         private static readonly string HideOfficialEntriesText = Read("hide-official-entries.js");
         private static readonly string FrameText = Read("frame.js");
@@ -43,6 +44,14 @@ namespace LinkBotsWin7
         /// Array.fromAsync, URL.canParse, String well-formed helpers, ArrayBuffer transfer).
         /// </summary>
         public static string PolyfillScript { get { return PolyfillText; } }
+
+        /// <summary>
+        /// Chromium 109 CSS fallback: CSS color-mix() (Chrome 111+) and light-dark() (Chrome 123+) are
+        /// dropped whole by 109, taking tinted chips/tags, card fills, selection colours and hover washes
+        /// with them. The script rewrites the page's style blocks and same-origin stylesheets, resolving
+        /// var() chains and pre-mixing the colours to plain rgba(); a no-op in a newer engine.
+        /// </summary>
+        public static string CssFallbackScript { get { return CssFallbackText; } }
 
         /// <summary>
         /// DSH's "this is a desktop shell" marker: the web frontend checks only for the presence of
@@ -90,6 +99,7 @@ namespace LinkBotsWin7
             get
             {
                 return PolyfillText.TrimEnd() + "\n"
+                    + CssFallbackText.TrimEnd() + "\n"
                     + DesktopMarkerText.TrimEnd() + "\n"
                     + HideOfficialEntriesText.TrimEnd() + "\n"
                     + FrameText.TrimEnd() + "\n"

@@ -48,10 +48,10 @@ LinkBots-win7-Setup.exe /S /D=C:\Programs\LinkBots-win7
   - 端口保存在 `%APPDATA%\LinkBots-win7\host-port.json`（同一端口保持同一 origin 存储）。
   - 首次启动自动创建 `linkbot` profile，并把 `app\factory\plugins`（`@kadaliao/dsh-bots`、`dsh-screenshot`、`dsh-weknora-library`、`dshmarket`、依赖）与 `app\factory\skills` 写入 profile / `data\skills`；已有 DSH home 不覆盖已有文件，并会把 profile 里还没有的出厂 bundle 追加进 `package.json`（`ProfileBootstrap.MergeBundles`），老 profile 升级后也能加载后来新增的出厂插件（如 `dsh-weknora-library`）。
 - **Chromium 109 兼容注入**（`AddScriptToExecuteOnDocumentCreatedAsync`，脚本在 `src\LinkBots-win7\inject\*.js`）：
-  - **必需的 JS polyfill**：`Promise.withResolvers`（Chrome 119+）、`AbortSignal.any`（Chrome 116+）——DSH 0.3.0-rc.3 的浏览器端 bundle 依赖它们，不注入会卡在「加载中…」；
-  - 以及其它 109 之后的标准 API：`Promise.try`、`AbortSignal.timeout`、`Array.prototype.toReversed/toSorted/toSpliced/with`、`Object.groupBy`、`Map.groupBy`、`Array.fromAsync`、`URL.canParse`、`String.prototype.isWellFormed/toWellFormed`、`ArrayBuffer.prototype.transfer/transferToFixedLength`；
+  - **必需的 JS polyfill**（`inject/polyfill.js`）：`Promise.withResolvers`（Chrome 119+）、`AbortSignal.any`（Chrome 116+）——DSH 0.3.0-rc.3 的浏览器端 bundle 依赖它们，不注入会卡在「加载中…」；以及 `Promise.try`、`AbortSignal.timeout`、`Array.prototype.toReversed/toSorted/toSpliced/with`、`Object.groupBy`（按规范返回 null 原型对象，`__proto__`/`toString` 作为自有键）、`Map.groupBy`、`Array.fromAsync`、`URL.canParse`、`String.prototype.isWellFormed/toWellFormed`、`ArrayBuffer.prototype.transfer/transferToFixedLength`；
+  - **CSS 降级**（`inject/css-fallback.js`）：Chromium 109 不认识 `color-mix()`（Chrome 111+）和 `light-dark()`（Chrome 123+），整条声明会被丢弃。DSH 0.3.0-rc.3 与其插件里有 123 处 `color-mix()`、11 处 `light-dark()`（标签/徽章底色、卡片色、文档选区色、hover 底色、按钮底色、代码高亮等）。该脚本在页面加载时扫描 `<style>` 块与同源样式表，展开 `var()` 链（含 `body` 上的 `--dsw-alias-*` 令牌）后把颜色混合成 109 认识的 `rgba()`，主题切换时重算；在新内核里自动跳过；
+  - **dsh-bots 0.27.3 补丁**（`scripts/patch-dsh-bots-client.mjs`，构建时打进 `app\factory\plugins\@kadaliao\dsh-bots\client.js`）：插件的头像渐变、状态点边框和 `tint()` 用的是内联 `color-mix()` 字符串，运行时改不了已丢失的内联样式，所以改成在 JS 里算好的 rgb/rgba；
   - `window.dshDesktop = {}`（桌面壳标记，去掉 Web 欢迎引导）、隐藏侧栏菜单里的 DeepSeek 登录/反馈入口、无边框窗口标题栏、启动页桥接。
-  - 0.3.0 的 CSS 已不再使用 `color-mix()`/`light-dark()`/anchor 定位/`@starting-style`（0.2.x 才需要 CSS 回退），所以 109 上只需 JS polyfill。
 - **快捷键**：`Ctrl+Shift+F5` 重启 DSH Host，`Ctrl+Shift+D` 打开数据目录，`Ctrl+Shift+L` 打开日志目录，`Ctrl+R` 刷新，`F12` 开发者工具，`Ctrl+0/+/-` 缩放，`F11` 全屏，`Ctrl+Q` 退出。
 - **单实例**：`Local\LinkBots-win7` 互斥量，第二次启动把已有窗口带到前台。
 
@@ -125,7 +125,7 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
   - 壳目标框架是 .NET Framework 4.5，.NET Framework 4.x 向后兼容；Win10/Win11 自带 4.8（`Release` 远大于 4.5 的 `378389`），安装器检测到 4.5+ 会**跳过 .NET 前置安装**，不需要再装 4.5/4.5.1。
   - 浏览器内核是随包的 WebView2 Fixed Version 109.0.1518.78，壳用 `CoreWebView2Environment.CreateAsync(browserExecutableFolder, ...)` 显式加载；它不依赖系统的 WebView2 Evergreen，在 Win10/Win11 上同样能作为固定内核加载（在 Windows 11 22631 上已实测）。
   - DSH 0.3.0-rc.3 的 Win7 补丁运行时（Win7 版 node.exe、兼容层 DLL、winpty、补丁 Python wheel、pwsh 7.2.24）在 Win10/Win11 上照常运行（补丁只扩展 Win7 上缺的 API，不替换新系统已有的系统 DLL）。
-- **验证范围**：Windows 11 22631 真机已用本安装包装到 `D:\LinkBots-win7` 并实测界面/插件（见 `docs/evidence/installed/`）；Windows 7 SP1 x64 在 QEMU 虚机验证（见 `docs/evidence/`）；Windows 10 真机未单独验证（按用户决定以 Win11 实测为准，Win10 与 Win11 同属 .NET 4.8 + WebView2 的受支持平台）。
+- **验证范围**：Windows 11 22631 真机已用本安装包装到 `D:\LinkBots-win7` 并实测界面/插件（见 `docs/evidence/installed/`）；Windows 10 真机未单独验证（按用户决定以 Win11 实测为准，Win10 与 Win11 同属 .NET 4.8 + WebView2 的受支持平台）；**Windows 7 SP1 x64 虚机验证尚未完成**：Win7 SP1 镜像从可达的 IPFS 网关（ipfs.forma.art）下载到 2,043.9 MB / 3,262.2 MB 时被网关限速中断、断点续传拿不到后续数据，因此「.NET 4.5 前置缺失时静默安装、壳在 Win7 上启动」这一项还**没有**实机/虚机证据，待拿到完整镜像后补做；不要把它当作已验证。
 - **建议取代 LinkBotsCs**：用 `LinkBots-win7` 作为唯一维护版本，不再分别维护 LinkBotsCs（net8.0-windows，Win10+）与 LinkBots-win7（net45，Win7+）两套壳。迁移影响：
   - 安装位置：LinkBotsCs 默认按用户装到 `D:\LinkBots-cs`（`app\` + `data\`），LinkBots-win7 默认 `%LOCALAPPDATA%\LinkBots-win7`，也可 `/D=D:\LinkBots-win7`；同样按用户注册卸载项、开始菜单/桌面快捷方式。
   - 数据目录：两边 DSH home 都是安装根目录下的 `data\`（DSH home / profile 名同为 `linkbot`）。旧 LinkBotsCs 的 `data\` 可直接复制/移动到新安装根（或用 `LINKBOTS_WIN7_DSH_HOME` 指向旧目录）继续用；注意 DSH 内核从 LinkBotsCs 的 0.2.2-rc.5 升级到 0.3.0-rc.3，旧 profile 里 `dsh-weknora-library` 等出厂 bundle 会由 `ProfileBootstrap.MergeBundles` 自动补齐，第三方插件需按 0.3.0-rc.3 兼容性逐个确认（见下节）。
@@ -146,10 +146,24 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 
 未发现不兼容的出厂插件；未列入出厂清单的第三方插件（例如 `dsh-plugins-dev` 里的其它插件）未做批量验证，安装前需按各自对 0.3.0-rc.3 的兼容性确认。
 
+## Chromium 109 兼容盘点与降级（`scripts/check-chromium109.mjs`）
+
+`verify-runtime.ps1` 每次都会扫描随包的 98 个浏览器端 bundle（DSH 各 `dsh-client-*`/`dsh-experimental-client-*` 的 `lib/client.js` + 出厂插件的 client bundle，跳过语法高亮语法文件这类非页面 CSS 数据），盘点 109 之后才有的 CSS/JS 特性并核对补救措施是否到位：
+
+| 特性（出现次数） | 109 上的影响 | 处理 |
+|---|---|---|
+| `color-mix()`（123）、`light-dark()`（11） | 整条声明丢弃：标签/徽章底色、卡片色、选区色、hover/按钮底色等变透明或回到默认色 | `inject/css-fallback.js` 运行时重写（解析 `var()` 链后预混成 `rgba()`，主题切换重算）；dsh-bots 的内联颜色由 `patch-dsh-bots-client.mjs` 在 JS 里算 |
+| `Promise.withResolvers`（17）、`AbortSignal.any`（19）、`.toSorted`/`.toReversed`（14）、`URL.canParse`（8）、`.toWellFormed`（1）、`AbortSignal.timeout`（4） | 调用即 `TypeError`，页面可能卡在加载 | `inject/polyfill.js` 已覆盖（37 项 Node 测试） |
+| `scrollbar-width/color`（32）、`subgrid`（5）、`animation-timeline`（7）、`@starting-style`（3）、`anchor-name`/`position-anchor`（16）、`popover`（13） | 仅样式降级或浏览器忽略；DSH 菜单有 JS 定位兜底（实测「更多」菜单在 109 上位置正确） | 无需补丁；盘点报告标为 safe |
+| `@container`（51）、`:has()`（208） | Chrome 105 已支持 | 无需处理 |
+
+`node scripts/check-chromium109.mjs <appDir>` 可单独运行；验证不通过（例如 dsh-bots 补丁丢了、polyfill 少覆盖某个 API、exe 没嵌入 `css-fallback.js`）时 verify-runtime 会失败。
+
 ## 实测记录
 
 - Windows 11 22631 真机：`LinkBots-win7-Setup.exe /S /D=D:\LinkBots-win7` 退出码 0（78 秒，30,182 文件 / 1.7 GB），快捷方式与卸载注册项创建；启动后 WebView2 109（UA `Edg/109.0.1518.78`）加载 DSH `0.3.0-rc.3-ea9a6d4`，polyfill（`Promise.withResolvers`、`AbortSignal.any` 等）生效；截图 `docs/evidence/installed/`。
-- Windows 7 SP1 x64：见 `docs/evidence/dw4-verify-win7.md`（QEMU + WHPX 虚机，.NET 4.5 前置缺失时静默安装、壳启动与 109 界面验证）。
+- 渲染修复实测（同一台机器、同一安装）：头像修复前后截图 `installed-bots-avatar-fixed.png`；CSS 降级生效后 `getComputedStyle(document.body)` 的 `--dsw-alias-bg-document-selection` = `rgba(59, 130, 246, 0.4)`、`--dsw-alias-card-tile-fill` = `rgba(255, 255, 255, 0.5)`，页面无残留 `color-mix()` 样式块，浏览器控制台无 ERROR/EXCEPTION；菜单截图 `menu-probe.png`。
+- Windows 7 SP1 x64 虚机：**待验证（未完成）**——原因见「Win7 / Win10 / Win11 与单一版本」一节的验证范围；待办是 .NET 4.5 前置缺失时静默安装随包 4.5.1 离线安装器、壳在 Win7 SP1 上启动并显示 109 界面。
 
 ## 目录结构
 

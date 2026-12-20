@@ -43,8 +43,17 @@ LinkBots-win7-Setup.exe /S /D=D:\LinkBots-win7
 
 浏览器控制台在页面加载完成后无 ERROR/EXCEPTION（仅首次连接的 `WARNING: [connection] generation is still not ready after 3000ms`，随后自动连接成功）。
 
+## 4.1 Chromium 109 渲染问题修复（用户反馈：Bots 列表姓名左边头像渲染异常）
+
+- 现象：Bots 列表里的头像是一个几乎看不见的浅色圆，白字「AT」发虚。
+- 根因：dsh-bots 0.27.3 的 `client.js` 用 `linear-gradient(150deg, color-mix(in srgb, ${color} 82%, #fff) 0%, ${color} 48%, color-mix(in srgb, ${color} 80%, #000) 100%)` 生成头像背景；`color-mix()` 是 Chrome 111+ 的 CSS 函数，WebView2 Fixed 109 整条丢弃 `background`，头像透明；状态点边框、`tint()` 与 `dsh-bots` 的 `faint` 同样受影响。
+- 修复：`scripts/patch-dsh-bots-client.mjs` 在构建时把 `tint()`/头像渐变/`faint` 改为 JS 算好的 rgb/rgba/颜色变量；修复后头像 inline style 为 `linear-gradient(150deg, rgb(148, 121, 255) 0%, rgb(124, 92, 255) 48%, rgb(99, 74, 204) 100%)`，截图 `docs/evidence/installed/installed-bots-avatar-fixed.png`。
+- 同类问题盘点：`scripts/check-chromium109.mjs` 扫描随包 98 个浏览器端 bundle，发现 123 处 `color-mix()`、11 处 `light-dark()`（primitive 标签、forge 按钮、dshmarket 面板、主题令牌如 `--dsw-alias-bg-document-selection`/`--dsw-alias-card-tile-fill` 等）。新增 `inject/css-fallback.js` 在运行时重写 `<style>` 与同源样式表，展开 `var()` 链后预混成 `rgba()`（新内核自动跳过）；验证后 body 上 `--dsw-alias-bg-document-selection` = `rgba(59, 130, 246, 0.4)`、`--dsw-alias-card-tile-fill` = `rgba(255, 255, 255, 0.5)`，页面无残留 `color-mix()` 样式块，控制台无报错；截图见 `plugin-插件.png`、`plugin-插件市场.png`、`menu-probe.png`（DSH 菜单在 109 上定位正常）。
+- 其它 109 之后特性：`Promise.withResolvers`/`AbortSignal.any` 等由 `inject/polyfill.js` 覆盖（inject 测试 37 项）；`scrollbar-width`/`subgrid`/`animation-timeline`/`@starting-style`/CSS anchor 定位在 109 仅降级或忽略（菜单有 JS 定位兜底，实测正常）；`@container`/`:has()` 109 已支持。
+- `verify-runtime.ps1` 新增 chromium109 盘点检查，现为 44 passed / 0 failed。
+
 ## 5. 说明
 
 - 资料库（weknora）的数据需要环境变量 `WEKNORA_BASE_URL` / `WEKNORA_API_KEY` / `WEKNORA_TENANT_ID` 指向可用的 WeKnora 服务；本机未部署，因此只验证了插件加载与界面渲染。
 - `dsh-screenshot` 已加载且插件页无报错；聊天内实际截图按钮未在本轮点击验证。
-- Windows 10 真机未单独验证（用户决定：Win11 能跑即可）；Win7 SP1 x64 虚机验证见 `dw4-verify-win7.md`。
+- Windows 10 真机未单独验证（用户决定：Win11 能跑即可）；Windows 7 SP1 x64 虚机验证**尚未完成**（Win7 镜像下载被网关限速中断，见 README 的「验证范围」），`.NET 4.5 前置缺失时静默安装、壳在 Win7 上启动` 还没有证据。

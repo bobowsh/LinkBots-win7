@@ -69,6 +69,9 @@ const result = await vm.runInContext(`(async () => {
   out.toSpliced = [1, 2, 3].toSpliced(1, 1, 9).join(',');
   out.with = [1, 2, 3].with(-1, 9).join(',');
   out.objectGroupBy = Object.keys(Object.groupBy([1, 2, 3, 4], n => n % 2 === 0 ? 'even' : 'odd')).sort().join(',');
+  const special = Object.groupBy([1, 2], n => n === 1 ? '__proto__' : 'toString');
+  out.groupBySpecial = Object.getPrototypeOf(special) === null && Object.prototype.hasOwnProperty.call(special, '__proto__')
+    && Array.isArray(special['__proto__']) && special['__proto__'][0] === 1 && special.toString[0] === 2;
   out.mapGroupBy = Map.groupBy([1, 2, 3], n => n % 2).get(1).join(',');
   out.fromAsync = (await Array.fromAsync([1, 2, 3])).join(',');
   out.canParse = URL.canParse('http://127.0.0.1:3600/') && !URL.canParse('not a url');
@@ -87,10 +90,92 @@ check(o.anyAlready === true, 'AbortSignal.any of an aborted signal is aborted')
 check(o.timeoutAborted === true, 'AbortSignal.timeout aborts')
 check(o.toSorted === '1,2,3' && o.toReversed === '3,2,1' && o.toSpliced === '1,9,3' && o.with === '1,2,9', 'array change-by-copy helpers')
 check(o.objectGroupBy === 'even,odd' && o.mapGroupBy === '1,3', 'groupBy helpers')
+check(o.groupBySpecial === true, 'Object.groupBy keeps "__proto__" and "toString" as own keys')
 check(o.fromAsync === '1,2,3', 'Array.fromAsync')
 check(o.canParse === true, 'URL.canParse')
 check(o.wellFormed === true && o.loneSurrogate === true && o.pairWellFormed === true, 'string well-formed helpers')
 check(o.transfer === true, 'ArrayBuffer transfer helpers')
+
+// ---- Chromium 109 CSS fallback (color-mix() / light-dark()) -----------------------------------
+// Run the script in a VM with a tiny fake DOM: the probe element parses only the colours Chromium
+// 109 knows (hex/rgb()/transparent), and the body carries DSH-style color-mix custom properties.
+const cssFallback = readFileSync(join(injectDir, 'css-fallback.js'), 'utf8')
+const cssVars = {
+  '--sel': 'color-mix(in srgb, #3b82f6 40%, transparent)',
+  '--tint': 'color-mix(in srgb, #00ff00 50%, transparent)',
+  '--base': '#00ff00',
+}
+function parse109(value) {
+  const v = String(value).trim()
+  if (v === 'transparent') return 'rgba(0, 0, 0, 0)'
+  let m = /^#([0-9a-f]{6})$/i.exec(v)
+  if (m) return `rgb(${parseInt(m[1].slice(0, 2), 16)}, ${parseInt(m[1].slice(2, 4), 16)}, ${parseInt(m[1].slice(4, 6), 16)})`
+  m = /^#([0-9a-f]{3})$/i.exec(v)
+  if (m) return `rgb(${parseInt(m[1][0] + m[1][0], 16)}, ${parseInt(m[1][1] + m[1][1], 16)}, ${parseInt(m[1][2] + m[1][2], 16)})`
+  m = /^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+))?\s*\)$/i.exec(v)
+  if (m) return m[4] === undefined ? `rgb(${m[1]}, ${m[2]}, ${m[3]})` : `rgba(${m[1]}, ${m[2]}, ${m[3]}, ${m[4]})`
+  return ''
+}
+function fakeStyle() {
+  let color = ''
+  const style = { cssText: '' }
+  Object.defineProperty(style, 'color', {
+    get() { return color },
+    set(v) { color = parse109(v) },
+  })
+  return style
+}
+function fakeEl(tag) {
+  return { tagName: tag, style: fakeStyle(), isConnected: true, setAttribute() {}, hasAttribute() { return false }, appendChild() {}, querySelectorAll() { return [] } }
+}
+const cssDoc = {
+  body: fakeEl('BODY'),
+  documentElement: fakeEl('HTML'),
+  createElement: (tag) => fakeEl(tag.toUpperCase()),
+  addEventListener() {},
+  querySelectorAll() { return [] },
+}
+const cssWindow = {}
+const cssContext = vm.createContext({
+  window: cssWindow,
+  location: { hostname: '127.0.0.1', href: 'http://127.0.0.1:61204/' },
+  CSS: { supports: () => false },
+  document: cssDoc,
+  URL,
+  Map, Set,
+  MutationObserver: class { observe() {} disconnect() {} },
+  getComputedStyle: (el) => ({
+    color: (el && el.style && el.style.color) || 'rgb(0, 0, 0)',
+    colorScheme: 'light',
+    getPropertyValue: (name) => cssVars[name] || '',
+  }),
+  fetch: () => Promise.reject(new Error('no fetch in test')),
+  setTimeout: () => 1,
+  clearTimeout() {},
+  setInterval: () => 1,
+  clearInterval() {},
+})
+vm.runInContext(cssFallback, cssContext)
+const transform = cssWindow.__linkbotCss109 && cssWindow.__linkbotCss109.transformCss
+check(typeof transform === 'function', 'css-fallback exposes transformCss for Chromium 109')
+const cssChecks = {
+  halfWithTransparent: transform('background: color-mix(in srgb, #ff0000 50%, transparent);'),
+  halfWithWhite: transform('background: color-mix(in srgb, var(--base) 50%, #fff);'),
+  lightDark: transform('color: light-dark(#111111, #eeeeee);'),
+  token: transform('.x { --c: color-mix(in srgb, #3b82f6 40%, transparent); background: var(--c); }'),
+  nested: transform('border-color: color-mix(in srgb, color-mix(in srgb, #000000 50%, #ffffff) 50%, #000000);'),
+  noPct: transform('outline-color: color-mix(in srgb, #000000, #ffffff);'),
+  unknownTint: transform('box-shadow: 0 0 0 3px color-mix(in srgb, var(--nope) 10%, transparent);'),
+  untouched: transform('body { color: var(--dsw-alias-label-primary); }'),
+}
+check(cssChecks.halfWithTransparent.includes('rgba(255, 0, 0, 0.5)'), 'css fallback: color-mix with transparent keeps hue and alpha')
+check(cssChecks.halfWithWhite.includes('rgba(128, 255, 128, 1)'), 'css fallback: color-mix resolves var() and mixes sRGB')
+check(cssChecks.lightDark.includes('rgba(17, 17, 17, 1)') && !cssChecks.lightDark.includes('light-dark'), 'css fallback: light-dark picks the light colour')
+check(cssChecks.token.includes('--c: rgba(59, 130, 246, 0.4)') && cssChecks.token.includes('background: var(--c)'), 'css fallback: color-mix inside a custom property is baked')
+check(cssChecks.nested.includes('rgba(64, 64, 64, 1)') && !cssChecks.nested.includes('color-mix'), 'css fallback: nested color-mix resolves')
+check(cssChecks.noPct.includes('rgba(128, 128, 128, 1)'), 'css fallback: missing percentages default to 50/50')
+check(cssChecks.unknownTint.includes('rgba(127, 127, 127, 0.1)'), 'css fallback: unknown var mixed with transparent gets a neutral tint')
+check(cssChecks.untouched === 'body { color: var(--dsw-alias-label-primary); }', 'css fallback: leaves CSS without color functions untouched')
 
 // The desktop marker adds the empty dshDesktop object only when absent.
 const marker = readFileSync(join(injectDir, 'desktop-marker.js'), 'utf8')

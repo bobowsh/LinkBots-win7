@@ -58,6 +58,7 @@
        boot bridge, ...) as embedded resources: PageInjection reads them in a fixed order. -->
   <ItemGroup>
     <EmbeddedResource Include="inject\polyfill.js" LogicalName="LinkBotsWin7.inject.polyfill.js" />
+    <EmbeddedResource Include="inject\css-fallback.js" LogicalName="LinkBotsWin7.inject.css-fallback.js" />
     <EmbeddedResource Include="inject\desktop-marker.js" LogicalName="LinkBotsWin7.inject.desktop-marker.js" />
     <EmbeddedResource Include="inject\hide-official-entries.js" LogicalName="LinkBotsWin7.inject.hide-official-entries.js" />
     <EmbeddedResource Include="inject\frame.js" LogicalName="LinkBotsWin7.inject.frame.js" />

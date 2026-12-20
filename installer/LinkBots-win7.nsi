@@ -75,12 +75,16 @@ Section "LinkBots-win7" SecInstall
   StrCpy $RebootNeeded 0
 
   ; ---- prerequisite: .NET Framework 4.5 (or newer) ----
-  StrCpy $0 0
+  StrCpy $0 ""
   SetRegView 64
   ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
   ${If} $0 == ""
     SetRegView 32
     ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
+    SetRegView 64
+  ${EndIf}
+  ${If} $0 == ""
+    StrCpy $0 0
   ${EndIf}
   SetRegView 64
   ${If} $0 < ${NET45_RELEASE}
@@ -169,9 +173,16 @@ Section "Uninstall"
     StrCpy $INSTDIR "$EXEDIR\.."
   ${EndIf}
   ; Stop a running shell and its DSH Host (node.exe) / WebView2 / CUA / officecli children so their
-  ; files unlock.
+  ; files unlock. Win7 SP1 only has PowerShell 2.0 (no Get-CimInstance), so use the bundled pwsh 7
+  ; when present and fall back to Windows PowerShell with Get-WmiObject on PS 2.0. The install dir
+  ; goes through the environment (never interpolated into the script), so quotes in the path are safe.
   nsExec::ExecToLog 'taskkill /F /IM LinkBots-win7.exe'
-  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command $\"Get-CimInstance Win32_Process | Where-Object { ($$_.Name -eq ''node.exe'' -or $$_.Name -eq ''msedgewebview2.exe'' -or $$_.Name -eq ''dsh-cua-windows.exe'' -or $$_.Name -eq ''dsoffice.exe'') -and ($$_.CommandLine -like ''*$INSTDIR*'') } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\"'
+  System::Call 'Kernel32::SetEnvironmentVariableW(w "LINKBOTS_UNINST_DIR", w "$INSTDIR")'
+  StrCpy $9 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  ${If} ${FileExists} "$INSTDIR\app\runtime\pwsh\pwsh.exe"
+    StrCpy $9 "$INSTDIR\app\runtime\pwsh\pwsh.exe"
+  ${EndIf}
+  nsExec::ExecToLog '"$9" -NoProfile -NonInteractive -Command $\"$$d = $$env:LINKBOTS_UNINST_DIR; if ($$d) { $$p = if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { Get-CimInstance Win32_Process } else { Get-WmiObject Win32_Process }; $$p | Where-Object { ($$_.Name -eq ''node.exe'' -or $$_.Name -eq ''msedgewebview2.exe'' -or $$_.Name -eq ''dsh-cua-windows.exe'' -or $$_.Name -eq ''dsoffice.exe'') -and $$_.CommandLine -and $$_.CommandLine.IndexOf($$d, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } }$\"'
   Sleep 800
   Delete "$DESKTOP\LinkBots-win7.lnk"
   Delete "$SMPROGRAMS\LinkBots-win7.lnk"

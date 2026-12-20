@@ -52,6 +52,13 @@ Check (Test-Path -LiteralPath (Join-Path $AppDir 'factory\plugins\@kadaliao\dsh-
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'factory\plugins\dshmarket\package.json')) 'factory: dshmarket plugin'
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'factory\plugins\dsh-weknora-library\package.json')) 'factory: dsh-weknora-library plugin'
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'factory\plugins\dsh-weknora-library\lib\client.js')) 'factory: dsh-weknora-library client bundle'
+$dshBotsClient = Join-Path $AppDir 'factory\plugins\@kadaliao\dsh-bots\client.js'
+$dshBotsPatched = $false
+if (Test-Path -LiteralPath $dshBotsClient) {
+  $clientText = [System.IO.File]::ReadAllText($dshBotsClient)
+  $dshBotsPatched = $clientText.Contains('const mixColor =') -and -not $clientText.Contains('color-mix(in srgb, ${') -and -not $clientText.Contains('color-mix(in srgb, var(')
+}
+Check $dshBotsPatched 'factory: dsh-bots client patched for Chromium 109 (no CSS color-mix())'
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'officecli\runtime\officecli.exe')) 'factory: officecli'
 
 # ---- WebView2 Fixed Version 109 ----
@@ -155,6 +162,16 @@ foreach ($rel in $pyChecks) {
 Check (Test-Path -LiteralPath (Join-Path $pySite 'cryptography\hazmat\bindings\_rust.pyd')) 'primary-runtime: cryptography _rust.pyd'
 Check (Test-Path -LiteralPath (Join-Path $pySite 'onnxruntime\capi\onnxruntime_pybind11_state.pyd')) 'primary-runtime: onnxruntime native module'
 Check (Test-Path -LiteralPath (Join-Path $pySite 'pymupdf\_mupdf.pyd')) 'primary-runtime: PyMuPDF native module'
+
+# ---- Chromium 109 browser-bundle inventory (CSS color-mix/light-dark fallback, JS polyfills, dsh-bots patch) ----
+$check109 = Join-Path $root 'scripts\check-chromium109.mjs'
+$nodeForCheck = Join-Path $AppDir 'runtime\node.exe'
+if ((Test-Path -LiteralPath $check109) -and (Test-Path -LiteralPath $nodeForCheck)) {
+  $scanOutput = & $nodeForCheck $check109 $AppDir 2>&1
+  $scanCode = $LASTEXITCODE
+  Check ($scanCode -eq 0) 'chromium109: browser bundles covered (JS polyfills, CSS color-mix/light-dark fallback, dsh-bots patch)'
+  if ($scanCode -ne 0) { $scanOutput | ForEach-Object { Write-Host "  $_" } }
+}
 
 # ---- no debug symbols ----
 $pdbCount = @(Get-ChildItem -LiteralPath $AppDir -Recurse -File -Filter *.pdb -ErrorAction SilentlyContinue).Count

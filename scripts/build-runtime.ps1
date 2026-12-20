@@ -66,6 +66,14 @@ if ($WeKnoraSourceDir -and (Test-Path -LiteralPath $WeKnoraSourceDir)) {
   $wk = Start-Process -FilePath 'robocopy' -ArgumentList @("`"$WeKnoraSourceDir`"", "`"$wkDst`"", '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1', '/XD', '.git', '.worktrees', 'node_modules', '.npm-cache', '/XF', '*.pdb') -Wait -PassThru -NoNewWindow
   if ($wk.ExitCode -ge 8) { throw "robocopy failed ($($wk.ExitCode)): dsh-weknora-library" }
 }
+# dsh-bots 0.27.3 colours its UI with CSS color-mix() (Chromium 111+); WebView2 Fixed 109 drops
+# those declarations (transparent avatars, missing tints), so patch the bundled client bundle.
+$dshBotsDir = Join-Path $OutDir 'factory\plugins\@kadaliao\dsh-bots'
+$stageNode = Join-Path $OutDir 'runtime\node.exe'
+if ((Test-Path -LiteralPath $dshBotsDir) -and (Test-Path -LiteralPath $stageNode)) {
+  & $stageNode (Join-Path $root 'scripts\patch-dsh-bots-client.mjs') $dshBotsDir
+  if ($LASTEXITCODE -ne 0) { throw "patch-dsh-bots-client failed: $LASTEXITCODE" }
+}
 $cmd = "@echo off`r`n`"%~dp0..\..\runtime\node.exe`" `"%~dp0officecli.js`" %*`r`n"
 Set-Content -Path (Join-Path $OutDir 'officecli\bin\officecli.cmd') -Value $cmd -Encoding ASCII
 
