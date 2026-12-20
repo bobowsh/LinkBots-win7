@@ -11,7 +11,7 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <RootNamespace>LinkBotsWin7</RootNamespace>
-    <AssemblyName>LinkBots-win7</AssemblyName>
+    <AssemblyName>LinkBots</AssemblyName>
     <Version>0.1.0</Version>
     <!-- C# 6: the language version of Visual Studio 2015 (CodeMate-dsh.VS2015). Keep the source
          free of C# 7+ syntax (discards, pattern variables, raw strings, ...). -->

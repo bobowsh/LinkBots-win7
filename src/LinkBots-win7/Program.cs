@@ -29,9 +29,20 @@ namespace LinkBotsWin7
 
         private static void BringExistingToFront()
         {
-            foreach (var process in Process.GetProcessesByName("LinkBots-win7"))
+            // The process is now LinkBots.exe, the same image name as the Electron LinkBots app: match
+            // the exact executable path so a second launch never raises the other product's window.
+            var self = Process.GetCurrentProcess();
+            string selfPath;
+            try { selfPath = self.MainModule.FileName; }
+            catch { return; }
+            foreach (var process in Process.GetProcessesByName("LinkBots"))
             {
-                if (process.Id == Process.GetCurrentProcess().Id || process.MainWindowHandle == IntPtr.Zero) continue;
+                if (process.Id == self.Id || process.MainWindowHandle == IntPtr.Zero) continue;
+                try
+                {
+                    if (!string.Equals(process.MainModule.FileName, selfPath, StringComparison.OrdinalIgnoreCase)) continue;
+                }
+                catch { continue; }
                 ShowWindow(process.MainWindowHandle, SW_RESTORE);
                 SetForegroundWindow(process.MainWindowHandle);
                 return;

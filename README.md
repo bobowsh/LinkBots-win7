@@ -20,8 +20,8 @@ LinkBots 的 Windows 7 轻量桌面壳：一个 .NET Framework 4.5 的 WinForms 
   2. `KB4474419`（SHA-2 更新 v3）：更新后的 `advapi32` 提供 `EventSetInformation`，自带 `node.exe` 启动需要。
   3. `VC++ 2015–2022 x64 运行库 14.44.35211`（`vc_redist.x64.exe`）：带 UCRT（KB2999226）；不要用只支持 Win10/11 的新版 `vc14` 链接。
   4. 可选 `KB2670838`（平台更新）：真机 GPU 加速需要（虚拟机里没有作用）。
-- 磁盘空间：程序约 1.3 GB（解压后，不含 WebView2）+ 共享 WebView2 运行时 443.6 MB；首次启动会在安装根目录下建 `data\`（DSH home）。
-- **不需要**单独安装 WebView2 Runtime：固定版 109.0.1518.78 由安装器解压到 **`%LOCALAPPDATA%\WebView2\109.0.1518.78\`**（每用户共享、按版本号分目录，只装一次；以后重装/升级检测到该目录完整就跳过，卸载也不删它，可手动删掉释放 444 MB）。壳按 `LINKBOTS_WIN7_WEBVIEW2_DIR` → `%LOCALAPPDATA%\WebView2\109.0.1518.78` → 程序目录 `WebView2\`（便携/开发回退）的顺序查找，通过 `CoreWebView2Environment.CreateAsync(browserExecutableFolder, …)` 显式加载；用户数据（缓存/Cookie/GPU 缓存）在 `%APPDATA%\LinkBots-win7\WebView2\`。
+- 磁盘空间：程序约 1.18 GB（解压后，不含 WebView2）+ 共享 WebView2 运行时 443.6 MB；首次启动会在安装根目录下建 `data\`（DSH home）。
+- **不需要**单独安装 WebView2 Runtime：固定版 109.0.1518.78 由主安装包静默调用独立的 WebView2 安装包装到 **`%LOCALAPPDATA%\WebView2\109.0.1518.78\`**（每用户共享、按版本号分目录，只装一次；以后重装/升级检测到该目录完整就跳过，卸载也不删它，可手动删掉释放 444 MB）。壳按 `LINKBOTS_WIN7_WEBVIEW2_DIR` → `%LOCALAPPDATA%\WebView2\109.0.1518.78` → 程序目录 `WebView2\`（便携/开发回退）的顺序查找，通过 `CoreWebView2Environment.CreateAsync(browserExecutableFolder, …)` 显式加载；用户数据（缓存/Cookie/GPU 缓存）在 `%APPDATA%\LinkBots-win7\WebView2\`。
 
 ## 安装 / 卸载
 
@@ -29,7 +29,7 @@ LinkBots 的 Windows 7 轻量桌面壳：一个 .NET Framework 4.5 的 WinForms 
 ; 发布目录里是 3 个文件，必须放在同一目录：
 ;   LinkBots-win7-Setup.exe
 ;   NDP451-KB2858728-x86-x64-AllOS-ENU.exe        （.NET Framework 4.5.1 离线安装器，独立文件）
-;   WebView2-Fixed-109.0.1518.78-Setup.exe               （WebView2 Fixed Version 109 运行时，独立文件）
+;   WebView2-Fixed-109.0.1518.78-Setup.exe   （WebView2 Fixed Version 109 运行时，独立文件）
 LinkBots-win7-Setup.exe                ; 交互安装（默认 %LOCALAPPDATA%\LinkBots-win7）
 LinkBots-win7-Setup.exe /S             ; 静默安装
 LinkBots-win7-Setup.exe /S /D=C:\Programs\LinkBots-win7
@@ -38,16 +38,16 @@ LinkBots-win7-Setup.exe /S /D=C:\Programs\LinkBots-win7
 
 - **前置检测（缺什么才装什么，两个安装包不再嵌进 Setup）**：
   - .NET：读 `NDP\v4\Full` 的 `Release`，`>= 378389`（4.5+，Win10/11 自带 4.8）直接跳过；缺失时运行**同目录**的 `NDP451-KB2858728-x86-x64-AllOS-ENU.exe /q /norestart`（需要管理员权限）。
-  - WebView2：检查 `%LOCALAPPDATA%\WebView2\109.0.1518.78\msedgewebview2.exe` 与 `109.0.1518.78.manifest`；齐全就跳过，缺失时静默运行**同目录**的 `WebView2-Fixed-109.0.1518.78-Setup.exe /S` 装到该目录（这个安装包单独运行也支持 `/S` 和 `/D=<目录>`，检测到运行时完整就跳过）。
+  - WebView2：检查 `%LOCALAPPDATA%\WebView2\109.0.1518.78\msedgewebview2.exe` 与 `109.0.1518.78.manifest`；齐全就跳过，缺失时静默运行**同目录**的 `WebView2-Fixed-109.0.1518.78-Setup.exe /S /D=<该目录>`（这个安装包单独运行也支持 `/S` 和 `/D=<目录>`，检测到运行时完整就跳过；目标路径含空格也已实测）。
   - 出厂内容：`factory.7z`（嵌入在 Setup 内）在安装步骤里解压到 `data\`——全新安装直接解到 `data` 并校验/记录 manifest（`seed-factory.mjs record`）；升级则解到临时目录后按 manifest 合并（`seed-factory.mjs merge`，规则见「壳做了什么」）。
   - 缺少同目录的前置文件时：静默返回错误码（.NET 缺文件 3、WebView2 缺文件或解压失败 4、出厂内容解压/校验失败 5），交互模式弹提示后中止。
   - 缺 `.NET` 且安装器返回需要重启（3010/1641）时：静默返回 3010，交互模式提示重启。
 - 默认按当前用户安装到 `%LOCALAPPDATA%\LinkBots-win7`，布局：
-  - `app\`：`LinkBots-win7.exe`、`runtime\`、`factory\`、`officecli\`、`boot\`、`uninstall.exe`（不再含 `WebView2\`；开发/便携模式可手动放 `app\WebView2\` 回退）
+  - `app\`：`LinkBots.exe`（旧版叫 `LinkBots-win7.exe`，升级安装会删掉旧文件）、`runtime\`、`factory\`、`officecli\`、`boot\`、`uninstall.exe`（不再含 `WebView2\`；开发/便携模式可手动放 `app\WebView2\` 回退）
   - `data\`：DSH home（profile `linkbot`、技能、工作区、会话与凭据）
   - `%LOCALAPPDATA%\WebView2\109.0.1518.78\`：共享的 WebView2 固定版运行时（安装一次，之后复用）
 - 安装包按当前用户注册卸载项（`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7`），并在开始菜单和桌面创建 `LinkBots-win7.lnk`。
-- **安装和卸载都支持 `/S` 静默**：静默模式下不弹任何对话框（失败通过退出码与 `DetailPrint` 反映，交互模式才弹 MessageBox）。卸载会先结束正在运行的壳及其 `node.exe` / `msedgewebview2.exe` / `dsh-cua-windows.exe` / `dsoffice.exe` 子进程，再删除安装目录、`%APPDATA%\LinkBots-win7`、快捷方式和注册表项。卸载不会移除 .NET Framework 4.5，也**不删除**共享的 `%LOCALAPPDATA%\WebView2\109.0.1518.78`（下次安装复用，可手动删）。
+- **安装和卸载都支持 `/S` 静默**：静默模式下不弹任何对话框（失败通过退出码与 `DetailPrint` 反映，交互模式才弹 MessageBox）。卸载会先结束正在运行的壳及其 `node.exe` / `msedgewebview2.exe` / `dsh-cua-windows.exe` / `dsoffice.exe` 子进程（`LinkBots.exe` 按安装目录路径匹配，不会误杀 D:\LinkBots 的 Electron 版），再删除安装目录、`%APPDATA%\LinkBots-win7`、快捷方式和注册表项。卸载不会移除 .NET Framework 4.5，也**不删除**共享的 `%LOCALAPPDATA%\WebView2\109.0.1518.78`（下次安装复用，可手动删）。
 - 安装包与两个前置包都没有 `.pdb`。
 
 ## 壳做了什么
@@ -58,9 +58,9 @@ LinkBots-win7-Setup.exe /S /D=C:\Programs\LinkBots-win7
   - 启动时清理父进程残留的 `DSH_*` / `LINKBOT_*` 环境变量，设置 `DSH_HOME`（安装根目录的 `data\`）、`DSH_PRIMARY_RUNTIME`（`runtime\primary-runtime`）、`OFFICECLI_BIN`；Win7 上把 `runtime\pwsh` 加进 `PATH`。
   - 端口保存在 `%APPDATA%\LinkBots-win7\host-port.json`（同一端口保持同一 origin 存储）。
   - 运行时只有一份 node.exe：`runtime\primary-runtime\dependencies\node\bin\node.exe`（93,710,848 B，sha256 `5fb836bb4a8b09779a8d17ac529d256328ba1918ff00f00c6e28fe143a005d39`）。壳、officecli、安装器和构建脚本都直接用它；不再保留 `runtime\node.exe`（升级时安装器会删掉旧版留下的这个副本）。`DSH_PRIMARY_RUNTIME` 指向 `runtime\primary-runtime`，DSH 的 workspace-dependencies 路径与复制行为保持原样，无需打补丁。
-  - **出厂内容由安装器放进 data，启动时不再复制/解压**：`factory.7z`（`app\factory\plugins` → `data\profiles\linkbot\node_modules`、`app\factory\skills` → `data\skills`、以及 `linkbot` profile 模板 `package.json`/`cordis.patch.yml`/`pnpm-workspace.yaml`）在安装步骤里直接解压到 `<安装根>\data`；同时写入 `data\.factory-manifest.json`（每个出厂文件的 SHA-256）。启动时 `FactorySeed.Seeded` 看到 manifest 就什么都不拷，只保留 `ProfileBootstrap.Ensure`/`MergeBundles`（仅在缺 bundle 时补 `package.json`）。便携/开发运行（没有 manifest）才在首次启动复制一次并写 `data\.factory-seeded`。
+  - **出厂内容由安装器放进 data，启动时不再复制/解压**：`factory.7z`（`app\factory\plugins` → `data\profiles\linkbot\node_modules`、`app\factory\skills` → `data\skills`，含 `answer-me-with-html` 0.6.5、以及 `linkbot` profile 模板 `package.json`/`cordis.patch.yml`/`pnpm-workspace.yaml`）在安装步骤里直接解压到 `<安装根>\data`；同时写入 `data\.factory-manifest.json`（每个出厂文件的 SHA-256）。启动时 `FactorySeed.Seeded` 看到 manifest 就什么都不拷，只保留 `ProfileBootstrap.Ensure`/`MergeBundles`（仅在缺 bundle 时补 `package.json`）。便携/开发运行（没有 manifest）才在首次启动复制一次并写 `data\.factory-seeded`。
   - **升级时的出厂覆盖策略**（`scripts/seed-factory.mjs`，安装时运行）：安装器把新 `factory.7z` 解到临时目录后逐文件比对——与新版相同的跳过；还是旧出厂内容的（hash 等于旧 manifest）更新为新版；**被用户改过的文件（hash 不等于旧 manifest）和用户自己放进去的文件一律保留**；旧版有、新版删掉的出厂文件只有在未被用户改过时才删除；profile 模板文件（`package.json`/`cordis.patch.yml`/`pnpm-workspace.yaml`）已存在时永不覆盖（新 bundle 由启动时 `MergeBundles` 补）；没有旧 manifest 的老安装（旧版首启复制的那种）按“出厂路径覆盖”升一次，之后就有 manifest 了。
-  - 出厂 bundle 列表：`@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`、`@kadaliao/dsh-bots`、`dsh-screenshot`、`dsh-weknora-library`、`dshmarket`、`@deepseek-ai/dsh-experimental-forge-bundle`。
+  - 出厂 bundle 列表：`@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`、`@kadaliao/dsh-bots`、`dsh-screenshot`、`dsh-weknora-library`、`dshmarket`、`@deepseek-ai/dsh-experimental-forge-bundle`。出厂技能除原有的 `editorial-diagram-system`、`grilling`、`officecli`、`pele-diagram`、`skill-creator`、`skillhub-cli`、`svg-to-visio` 外，新增 `answer-me-with-html` 0.6.5（6 个文件，构建时从仓库 `factory-skills\answer-me-with-html` 复制，安装时随 factory.7z 进入 `data\skills`）。
 - **桌面文件夹选择框桥接**（`inject/directory-picker.js` + `MainForm.PickDirectory`）：提供 `globalThis.__DSH_DIRECTORY_PICKER__ = { pick() → Promise<string|null> }`（Electron 版由 preload 提供）。DSH 自己的原生目录选择（技能/工作区等）和 dsh-bots 的「导入 bot → 选择文件夹…」（#141）都优先调用它；壳收到 webMessage 后在 UI 线程弹 WinForms `FolderBrowserDialog`，选中返回路径、取消返回 `null`，页面不会再报「这里打不开文件夹选择框，请直接输入或粘贴路径。」。
 - **Chromium 109 兼容注入**（`AddScriptToExecuteOnDocumentCreatedAsync`，脚本在 `src\LinkBots-win7\inject\*.js`）：
   - **必需的 JS polyfill**（`inject/polyfill.js`）：`Promise.withResolvers`（Chrome 119+）、`AbortSignal.any`（Chrome 116+）——DSH 0.3.0-rc.3 的浏览器端 bundle 依赖它们，不注入会卡在「加载中…」；以及 `Promise.try`、`AbortSignal.timeout`、`Array.prototype.toReversed/toSorted/toSpliced/with`、`Object.groupBy`（按规范返回 null 原型对象，`__proto__`/`toString` 作为自有键）、`Map.groupBy`、`Array.fromAsync`、`URL.canParse`、`String.prototype.isWellFormed/toWellFormed`、`ArrayBuffer.prototype.transfer/transferToFixedLength`；
@@ -87,7 +87,7 @@ LinkBots-win7-Setup.exe /S /D=C:\Programs\LinkBots-win7
 | ↳ `node_modules\@vscode\ripgrep-win32-x64\bin\rg.exe` | 用 Win7 目标编译的 ripgrep 15.0.0 |
 | `app\runtime\primary-runtime\` | 自带 Node（`dependencies\node\bin\node.exe`）、pnpm 11.28.5、Python（PythonVista 3.12.14）+ 依赖；其中 PyMuPDF 的 `dshmu.dll`、cryptography 的 `dshw7.dll`、onnxruntime 的 `dsho.dll` 是 Win7 补丁版 wheel |
 | `app\runtime\pwsh\` | PowerShell 7.2.24（Win7 自带 2.0 在沙箱里不可用） |
-| `app\factory\` | LinkBots 的出厂插件（`@kadaliao/dsh-bots`、`dsh-screenshot`、`dsh-weknora-library`、`dshmarket` 等）与技能 |
+| `app\factory\` | LinkBots 的出厂插件（`@kadaliao/dsh-bots`、`dsh-screenshot`、`dsh-weknora-library`、`dshmarket` 等）与技能（含 `answer-me-with-html` 0.6.5） |
 | `app\officecli\` | officecli 工具（`OFFICECLI_BIN` 指向 `runtime\officecli.exe`） |
 | `WebView2-Fixed-109.0.1518.78-Setup.exe` → `%LOCALAPPDATA%\WebView2\109.0.1518.78\` | WebView2 Fixed Version **109.0.1518.78**（`msedgewebview2.exe` 文件版本即此值）；独立的 NSIS 安装包（`installer\WebView2-Fixed.nsi`），内嵌 `dist\stage\app\WebView2\` 的运行时文件，不随主 Setup 内嵌、不进 `payload.7z` |
 
@@ -122,7 +122,7 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
   （70,087,104 B，SHA-256 `5ded8628ce233a5afa8e0efc19ad34690f05e9bb492f2ed0413508546af890fe`），放 `dist\deps\` 即可。
 - WebView2 Fixed 109 来自 NuGet `WebView2.Runtime.X64` 109.0.1518.78（第三方重打包的微软 Fixed Version 运行时）；`build-installer.ps1` 用 `installer\WebView2-Fixed.nsi` 把它单独打成安装包 `WebView2-Fixed-109.0.1518.78-Setup.exe`（不再以 .7z 分发，也不再打进 `payload.7z`）。官方 Fixed Version 分发是 .cab 且只保留最新两个大版本，109 已从官方下载页下架。
 - 安装器行为测试注意：`verify-runtime.ps1 -AppDir <安装目录>\app` 会自动在 `%LOCALAPPDATA%\WebView2\109.0.1518.78`、`LINKBOTS_WIN7_WEBVIEW2_DIR` 或 `app\WebView2` 中找到 WebView2 运行时；只对 `dist\stage\app` 才用 `app\WebView2`。
-- `scripts\verify-runtime.ps1` 也可单独运行：`-AppDir dist\stage\app -DshWin7Out <dsh-win7 out>`。它还会核对：dsh-bots 的打包 commit 是否等于 `origin/main`（旧了直接失败）、`dsh-bots-build.json`/本地专家模板 sha256、`#141` 文件夹选择框关键代码、`install\factory-manifest.json` 与 factory 树文件数一致、`factory.7z` 存在。
+- `scripts\verify-runtime.ps1` 也可单独运行：`-AppDir dist\stage\app -DshWin7Out <dsh-win7 out>`。它还会核对：`LinkBots.exe`（且无旧 `LinkBots-win7.exe`）、dsh-bots 的打包 commit 是否等于 `origin/main`（旧了直接失败）、`dsh-bots-build.json`/本地专家模板 sha256、`#141` 文件夹选择框关键代码、`answer-me-with-html` 6 个文件与 `am.mjs --version` = `0.6.5`、`install\factory-manifest.json` 与 factory 树文件数一致、`factory.7z` 存在。共 53 项。
 - **dsh-bots 不再用旧拷贝**：`build-runtime.ps1` 每次先 `git fetch origin main`（网络不通时退回现有 `origin/main` 并在日志里警告），用 `git archive <commit>` 取该提交的包文件（工作区不动），叠加本地未跟踪的专家模板 `lib/templates.mjs`（sha256 记录在 package 内 `dsh-bots-build.json`），再跑 `scripts\patch-dsh-bots-client.mjs`。打包时的 `origin/main` commit sha、版本、模板 sha256 写进 `app\factory\plugins\@kadaliao\dsh-bots\dsh-bots-build.json`（随安装包分发）和 `dist\build-info.json`（含 Setup/NDP/WebView2 包大小与 sha256）。本机 GitHub 直连不稳，`git fetch` 失败/超时后改用 GitHub API 兜底：先用 `gh api repos/bobowsh/dsh-bots/commits/main` 取远端 main，与本地 `origin/main` 不同就直接下载该 commit 的 zipball 打包，相同则用本地 `origin/main` 归档并在 `dsh-bots-build.json` 的 `source` 字段写明来源（`github-git-fetch` / `github-api` / `github-api-verified (local origin/main archive)` / `local-origin/main`）；`verify-runtime.ps1` 也优先用 GitHub API 的 main 校验防旧包（无 gh 时回退本地 `origin/main`）。2026-12-20 打包时远端 main = `d7275b2`，与本地 `origin/main` 一致。
 
 ## 测试
@@ -164,7 +164,7 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 | `dshmarket` | 1.88.3 | 兼容 | 「插件」页和「插件市场」页正常加载，社区目录（16.6k 条）能拉取。 |
 | `@deepseek-ai/dsh-experimental-forge-bundle` | 内置 | 兼容 | 实验性插件列表（语音输入、自动授权审查、变更请求与工作树等）正常显示。 |
 | `officecli` | 随包 | 兼容（加载） | `OFFICECLI_BIN` 指向随包 `officecli\runtime\officecli.exe`，技能已复制到 `data\skills`；未在本轮实际跑文档转换。 |
-| 技能：`editorial-diagram-system`、`grilling`、`pele-diagram`、`skill-creator`、`skillhub-cli`、`svg-to-visio`、`officecli` | — | 已就位 | 安装时由 `factory.7z` 解压到 `data\skills`（升级按 manifest 合并），由 DSH 技能机制加载。 |
+| 技能：`editorial-diagram-system`、`grilling`、`pele-diagram`、`skill-creator`、`skillhub-cli`、`svg-to-visio`、`officecli`、`answer-me-with-html` 0.6.5 | — | 已就位 | 安装时由 `factory.7z` 解压到 `data\skills`（升级按 manifest 合并），由 DSH 技能机制加载；`answer-me-with-html` 的 `scripts\am.mjs --version` 输出 `0.6.5`。 |
 
 未发现不兼容的出厂插件；未列入出厂清单的第三方插件（例如 `dsh-plugins-dev` 里的其它插件）未做批量验证，安装前需按各自对 0.3.0-rc.3 的兼容性确认。
 
@@ -183,8 +183,8 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 
 ## 实测记录
 
-- Windows 11 22631 真机：`LinkBots-win7-Setup.exe /S /D=D:\LinkBots-win7` 退出码 0（本轮构建全新安装 52 秒、静默卸载 21 秒；改前旧安装包为 78 秒），快捷方式与卸载注册项创建；安装后 `app\` 30,017 文件 / 1,272.6 MB，`data\` 794 文件 / 15.3 MB；启动后 WebView2 109（UA `Edg/109.0.1518.78`）加载 DSH `0.3.0-rc.3-ea9a6d4`，polyfill（`Promise.withResolvers`、`AbortSignal.any` 等）生效；「导入 bot → 选择文件夹…」弹出系统「浏览文件夹」对话框（`docs/evidence/installed/import-folder-dialog.png`），启动自动进入 Bots 并折叠左侧栏（`installed-startup-bots-folded.png`）；截图 `docs/evidence/installed/`。
-- 安装耗时口径：改前 77.8 秒（旧 Setup 内嵌 WebView2 与 .NET，解压 30,182 文件 / 1.7 GB）；改后 52 秒（WebView2 已先装到共享目录而跳过 444 MB 解压，factory 内容安装时解压约 1.0 秒）。因此 52 秒与 78 秒之差同时包含「WebView2 共享去重」和「factory 改安装时解压」；单看 factory：`factory.7z` 3.16 MB（777 文件，原始 15.86 MB），安装时 `7za x` 约 1.03 秒，改前首次启动 `FactorySeed.Copy` 约 0.44 秒（本机 SSD 实测，3 次），体积减少约 80%，且启动时不再复制/解压。详见 `docs/evidence/dw4-verify-win11.md`。
+- Windows 11 22631 真机：`LinkBots-win7-Setup.exe /S /D=D:\LinkBots-win7` 退出码 0（本轮共享 WebView2 缺失时 76.9 秒，含独立 WebView2 安装；共享已存在时 52 秒；静默卸载 21 秒），快捷方式与卸载注册项创建；安装后 `app\` 30,016 文件 / 1,183.2 MB，`data\` 794 文件 / 16,013,261 B；启动后 WebView2 109（UA `Edg/109.0.1518.78`）加载 DSH `0.3.0-rc.3-ea9a6d4`，polyfill（`Promise.withResolvers`、`AbortSignal.any` 等）生效；「导入 bot → 选择文件夹…」弹出系统「浏览文件夹」对话框（`docs/evidence/installed/single-node-import-folder-dialog.png`），启动进入 Bots（`single-node-installed-bots.png`）；截图 `docs/evidence/installed/`。
+- 安装耗时口径：改前 77.8 秒（旧 Setup 内嵌 WebView2 与 .NET，解压 30,182 文件 / 1.7 GB）；共享 WebView2 已存在时 52 秒；共享缺失、主安装包实际执行 WebView2 独立安装包时 76.9 秒（WebView2 单独安装约 14.2 秒）。factory 内容安装时解压约 1 秒；单看 factory：`factory.7z` 约 3.16 MB（本轮新增 `answer-me-with-html` 后 783 文件），安装时 `7za x` 约 1 秒，改前首次启动 `FactorySeed.Copy` 约 0.44 秒（本机 SSD 实测，3 次）。详见 `docs/evidence/dw4-verify-win11.md`。
 - 渲染修复实测（同一台机器、同一安装）：头像修复前后截图 `installed-bots-avatar-fixed.png`；CSS 降级生效后 `getComputedStyle(document.body)` 的 `--dsw-alias-bg-document-selection` = `rgba(59, 130, 246, 0.4)`、`--dsw-alias-card-tile-fill` = `rgba(255, 255, 255, 0.5)`，页面无残留 `color-mix()` 样式块，浏览器控制台无 ERROR/EXCEPTION；菜单截图 `menu-probe.png`。
 - Windows 7 SP1 x64 虚机：**待验证（未完成）**——原因见「Win7 / Win10 / Win11 与单一版本」一节的验证范围；待办是 .NET 4.5 前置缺失时静默安装随包 4.5.1 离线安装器、壳在 Win7 SP1 上启动并显示 109 界面。
 
@@ -192,6 +192,7 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 
 ```
 assets/            LinkBots.ico、LinkBots.svg
+factory-skills/    仓库固化的出厂技能（answer-me-with-html 0.6.5）
 docs/              方案调研（Win7 轻量桌面壳）与实测证据截图
 installer/         LinkBots-win7.nsi（NSIS 安装器）
 lib/WebView2/      WebView2 SDK 1.0.1108.44（net45 程序集，离线引用）

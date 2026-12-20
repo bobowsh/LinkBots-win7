@@ -49,15 +49,24 @@ $wv2 = $wvCandidates | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'msed
 if (-not $wv2) { $wv2 = Join-Path $AppDir 'WebView2' }
 
 # ---- shell ----
-Check (Test-Path -LiteralPath (Join-Path $AppDir 'LinkBots-win7.exe')) 'shell: LinkBots-win7.exe'
+Check (Test-Path -LiteralPath (Join-Path $AppDir 'LinkBots.exe')) 'shell: LinkBots.exe'
+Check (-not (Test-Path -LiteralPath (Join-Path $AppDir 'LinkBots-win7.exe'))) 'shell: no stale LinkBots-win7.exe'
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'boot\boot.html')) 'shell: boot page'
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'Microsoft.Web.WebView2.Core.dll')) 'shell: WebView2 SDK'
 $configText = ''
-$configPath = Join-Path $AppDir 'LinkBots-win7.exe.config'
+$configPath = Join-Path $AppDir 'LinkBots.exe.config'
 if (Test-Path -LiteralPath $configPath) { $configText = Get-Content -LiteralPath $configPath -Raw }
 Check ($configText -match 'v4\.5') 'shell: targets .NET Framework 4.5 (net45)'
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'factory\plugins\@kadaliao\dsh-bots\package.json')) 'factory: dsh-bots plugin'
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'factory\plugins\dshmarket\package.json')) 'factory: dshmarket plugin'
+$answerSkill = Join-Path $AppDir 'factory\skills\answer-me-with-html'
+$answerFiles = @('SKILL.md','scripts\am.mjs','references\codebase.md','references\settings.md','references\video.md','licenses\OFL-Bangers.txt')
+Check ((@($answerFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $answerSkill $_)) })).Count -eq 0) 'factory skill: answer-me-with-html files present'
+$answerVersion = ''
+if ((Test-Path -LiteralPath $nodeExe) -and (Test-Path -LiteralPath (Join-Path $answerSkill 'scripts\am.mjs'))) {
+  $answerVersion = (& $nodeExe (Join-Path $answerSkill 'scripts\am.mjs') --version 2>$null | Select-Object -First 1)
+}
+Check ($answerVersion -eq '0.6.5') "factory skill: answer-me-with-html version 0.6.5 (got '$answerVersion')"
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'factory\plugins\dsh-weknora-library\package.json')) 'factory: dsh-weknora-library plugin'
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'factory\plugins\dsh-weknora-library\lib\client.js')) 'factory: dsh-weknora-library client bundle'
 $dshBotsClient = Join-Path $AppDir 'factory\plugins\@kadaliao\dsh-bots\client.js'

@@ -84,7 +84,7 @@ $payload = Join-Path $stage 'payload.7z'
 if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Force }
 Write-Host 'packing payload.7z (without app\WebView2) ...'
 # Pack the app\ folder itself (archive root = app\...), so the installer's
-# `7za x payload.7z -o"$INSTDIR"` yields $INSTDIR\app\LinkBots-win7.exe. WebView2 ships as a
+# `7za x payload.7z -o"$INSTDIR"` yields $INSTDIR\app\LinkBots.exe. WebView2 ships as a
 # standalone installer exe. There is a single node.exe, under app\runtime\primary-runtime\dependencies.
 $pack = Start-Process -FilePath $SevenZip -ArgumentList @('a', '-t7z', '-mx=5', "`"$payload`"", 'app', '-xr!WebView2', '-bsp0', '-bso0') -WorkingDirectory $stage -Wait -PassThru -NoNewWindow
 if ($pack.ExitCode -ne 0) { throw "7za payload failed: $($pack.ExitCode)" }

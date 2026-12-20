@@ -87,13 +87,13 @@ const polyfillSource = existsSync(join(appDir, '..', '..', 'src', 'LinkBots-win7
   ? readFileSync(join(appDir, '..', '..', 'src', 'LinkBots-win7', 'inject', 'polyfill.js'), 'utf8')
   : readFileSync(new URL('../src/LinkBots-win7/inject/polyfill.js', import.meta.url), 'utf8')
 const cssFallbackSource = readFileSync(new URL('../src/LinkBots-win7/inject/css-fallback.js', import.meta.url), 'utf8')
-const exePath = join(appDir, 'LinkBots-win7.exe')
+const exePath = join(appDir, 'LinkBots.exe')
 const exeHasCssFallback = existsSync(exePath) && readFileSync(exePath).includes(Buffer.from('__linkbotCss109', 'ascii'))
 const exeHasPolyfill = existsSync(exePath) && readFileSync(exePath).includes(Buffer.from('withResolvers', 'ascii'))
 
 const problems = []
-if (!exeHasCssFallback) problems.push('LinkBots-win7.exe does not embed inject/css-fallback.js (__linkbotCss109 missing)')
-if (!exeHasPolyfill) problems.push('LinkBots-win7.exe does not embed inject/polyfill.js')
+if (!exeHasCssFallback) problems.push('LinkBots.exe does not embed inject/css-fallback.js (__linkbotCss109 missing)')
+if (!exeHasPolyfill) problems.push('LinkBots.exe does not embed inject/polyfill.js')
 if (!cssFallbackSource.includes('function evalColorMix')) problems.push('inject/css-fallback.js has no color-mix implementation')
 
 // JS APIs the polyfill promises to repair: every 'js-polyfill' token found in the bundles must appear

@@ -3,7 +3,7 @@
 ; Installs the WinForms shell (net45) + the DSH 0.3.0-rc.3 runtime patched by dsh-win7
 ; (Win7-patched node.exe under primary-runtime, win7-runtime-overlay, Python, pwsh) + WebView2 Fixed Version
 ; 109.0.1518.78 + the LinkBots factory payload. Layout: install root <root>, with
-;   <root>\app  - LinkBots-win7.exe and its files (runtime\, WebView2\, factory\, officecli\, boot\)
+;   <root>\app  - LinkBots.exe and its files (runtime\, WebView2\, factory\, officecli\, boot\)
 ;   <root>\data - the DSH home (the shell's default DSH_HOME)
 ;
 ; Prerequisite: .NET Framework 4.5 (not preinstalled on Windows 7; Release >= 378389 under
@@ -182,17 +182,20 @@ Section "LinkBots-win7" SecInstall
     ${EndIf}
     Abort
   ${EndIf}
-  ${IfNot} ${FileExists} "$INSTDIR\app\LinkBots-win7.exe"
+  ${IfNot} ${FileExists} "$INSTDIR\app\LinkBots.exe"
     ${If} ${Silent}
       SetErrorLevel 2
     ${Else}
-      MessageBox MB_ICONSTOP|MB_OK "安装不完整：没有找到 $INSTDIR\app\LinkBots-win7.exe。请检查磁盘空间后重试。"
+      MessageBox MB_ICONSTOP|MB_OK "安装不完整：没有找到 $INSTDIR\app\LinkBots.exe。请检查磁盘空间后重试。"
     ${EndIf}
     Abort
   ${EndIf}
 
   ; Older installs kept a second copy at runtime\node.exe; the shell now uses primary-runtime's node.
   Delete "$INSTDIR\app\runtime\node.exe"
+  ; Older installs used LinkBots-win7.exe; remove the stale image and its config after the rename.
+  Delete "$INSTDIR\app\LinkBots-win7.exe"
+  Delete "$INSTDIR\app\LinkBots-win7.exe.config"
 
   ; ---- factory payload (plugins / skills / profile template) into data\ during install ----
   ; factory.7z's archive root is the data\ layout (profiles\linkbot\node_modules, skills, profile
@@ -254,14 +257,14 @@ Section "LinkBots-win7" SecInstall
     ${EndIf}
   ${EndIf}
   CreateDirectory "$SMPROGRAMS"
-  CreateShortCut "$SMPROGRAMS\LinkBots-win7.lnk" "$INSTDIR\app\LinkBots-win7.exe" "" "$INSTDIR\app\LinkBots.ico" 0
-  CreateShortCut "$DESKTOP\LinkBots-win7.lnk" "$INSTDIR\app\LinkBots-win7.exe" "" "$INSTDIR\app\LinkBots.ico" 0
+  CreateShortCut "$SMPROGRAMS\LinkBots-win7.lnk" "$INSTDIR\app\LinkBots.exe" "" "$INSTDIR\app\LinkBots.ico" 0
+  CreateShortCut "$DESKTOP\LinkBots-win7.lnk" "$INSTDIR\app\LinkBots.exe" "" "$INSTDIR\app\LinkBots.ico" 0
 
   WriteUninstaller "$INSTDIR\app\uninstall.exe"
   WriteRegStr HKCU "Software\LinkBots-win7" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "DisplayName" "LinkBots-win7"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "DisplayVersion" "${APP_VERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "DisplayIcon" "$INSTDIR\app\LinkBots-win7.exe,0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "DisplayIcon" "$INSTDIR\app\LinkBots.exe,0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "UninstallString" "$\"$INSTDIR\app\uninstall.exe$\" /S"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "QuietUninstallString" "$\"$INSTDIR\app\uninstall.exe$\" /S"
@@ -289,13 +292,12 @@ Section "Uninstall"
   ; files unlock. Win7 SP1 only has PowerShell 2.0 (no Get-CimInstance), so use the bundled pwsh 7
   ; when present and fall back to Windows PowerShell with Get-WmiObject on PS 2.0. The install dir
   ; goes through the environment (never interpolated into the script), so quotes in the path are safe.
-  nsExec::ExecToLog 'taskkill /F /IM LinkBots-win7.exe'
   System::Call 'Kernel32::SetEnvironmentVariableW(w "LINKBOTS_UNINST_DIR", w "$INSTDIR")'
   StrCpy $9 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
   ${If} ${FileExists} "$INSTDIR\app\runtime\pwsh\pwsh.exe"
     StrCpy $9 "$INSTDIR\app\runtime\pwsh\pwsh.exe"
   ${EndIf}
-  nsExec::ExecToLog '"$9" -NoProfile -NonInteractive -Command $\"$$d = $$env:LINKBOTS_UNINST_DIR; if ($$d) { $$p = if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { Get-CimInstance Win32_Process } else { Get-WmiObject Win32_Process }; $$p | Where-Object { ($$_.Name -eq ''node.exe'' -or $$_.Name -eq ''msedgewebview2.exe'' -or $$_.Name -eq ''dsh-cua-windows.exe'' -or $$_.Name -eq ''dsoffice.exe'') -and $$_.CommandLine -and $$_.CommandLine.IndexOf($$d, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } }$\"'
+  nsExec::ExecToLog '"$9" -NoProfile -NonInteractive -Command $\"$$d = $$env:LINKBOTS_UNINST_DIR; if ($$d) { $$p = if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { Get-CimInstance Win32_Process } else { Get-WmiObject Win32_Process }; $$p | Where-Object { ($$_.Name -eq ''LinkBots.exe'' -or $$_.Name -eq ''node.exe'' -or $$_.Name -eq ''msedgewebview2.exe'' -or $$_.Name -eq ''dsh-cua-windows.exe'' -or $$_.Name -eq ''dsoffice.exe'') -and $$_.CommandLine -and $$_.CommandLine.IndexOf($$d, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } }$\"'
   Sleep 800
   Delete "$DESKTOP\LinkBots-win7.lnk"
   Delete "$SMPROGRAMS\LinkBots-win7.lnk"

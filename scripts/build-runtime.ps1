@@ -64,6 +64,16 @@ Copy-Tree $WebView2Dir (Join-Path $OutDir 'WebView2')
 # 6. LinkBots factory payload and officecli (same as LinkBotsCs)
 Copy-Tree (Join-Path $FactorySourceDir 'factory') (Join-Path $OutDir 'factory')
 Copy-Tree (Join-Path $FactorySourceDir 'officecli') (Join-Path $OutDir 'officecli')
+# 6b. factory skills vendored in this repo (answer-me-with-html 0.6.5). Copy each skill directory
+# over the LinkBotsCs factory so the installer's factory.7z seeds it into data\skills on install.
+$repoSkills = Join-Path $root 'factory-skills'
+if (Test-Path -LiteralPath $repoSkills) {
+  Get-ChildItem -LiteralPath $repoSkills -Directory | ForEach-Object {
+    $skillDst = Join-Path $OutDir ('factory\skills\' + $_.Name)
+    if (Test-Path -LiteralPath $skillDst) { Remove-Item -LiteralPath $skillDst -Recurse -Force }
+    Copy-Tree $_.FullName $skillDst
+  }
+}
 # dsh-weknora-library (left sidebar "资料库"): its package files, without the repo furniture.
 if ($WeKnoraSourceDir -and (Test-Path -LiteralPath $WeKnoraSourceDir)) {
   $wkDst = Join-Path $OutDir 'factory\plugins\dsh-weknora-library'
