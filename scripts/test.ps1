@@ -55,4 +55,8 @@ Write-Host '== uninstall cleanup (install tree removal) =='
 & $Node (Join-Path $root 'tests\uninstall-cleanup.test.mjs')
 if ($LASTEXITCODE -ne 0) { throw "uninstall cleanup tests failed: $LASTEXITCODE" }
 
+Write-Host '== installer extract retry =='
+& $Node (Join-Path $root 'tests\installer-extract-retry.test.mjs')
+if ($LASTEXITCODE -ne 0) { throw "installer extract retry tests failed: $LASTEXITCODE" }
+
 Write-Host 'all tests passed'

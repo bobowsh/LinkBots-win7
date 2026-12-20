@@ -29,8 +29,12 @@ function Stop-InstallProcesses {
     # unrelated processes that merely mention the path in an argument (e.g. the shell that ran
     # this uninstaller, or a test harness), and stopping those would kill the caller. The trailing
     # separator keeps C:\App\LinkBots-win7 from matching a sibling C:\App\LinkBots-win7-old.
+    # Exclude this very process: it is normally started by the system PowerShell outside the tree,
+    # but if it ever runs from the tree (or the list contains it for any reason) stopping it would
+    # end the cleanup halfway.
     $prefix = $dir.TrimEnd('\') + '\'
     $victims = $all | Where-Object {
+        if ($_.ProcessId -eq $PID) { return $false }
         if ($names -notcontains $_.Name) { return $false }
         $exe = $_.ExecutablePath
         $exe -and $exe.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
