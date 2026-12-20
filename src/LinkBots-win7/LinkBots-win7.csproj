@@ -66,6 +66,7 @@
     <EmbeddedResource Include="inject\boot-bridge.js" LogicalName="LinkBotsWin7.inject.boot-bridge.js" />
     <EmbeddedResource Include="inject\boot-chrome.js" LogicalName="LinkBotsWin7.inject.boot-chrome.js" />
     <EmbeddedResource Include="inject\bots-startup.js" LogicalName="LinkBotsWin7.inject.bots-startup.js" />
+    <EmbeddedResource Include="inject\loading-screen.js" LogicalName="LinkBotsWin7.inject.loading-screen.js" />
   </ItemGroup>
 
   <ItemGroup>
