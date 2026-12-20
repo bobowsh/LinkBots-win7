@@ -260,8 +260,21 @@ Section "LinkBots-win7" SecInstall
 
   CreateDirectory "$INSTDIR"
   DetailPrint "正在解压…"
+  ; A transient lock or an antivirus scan can make 7za fail once (observed as "exit 2" with only
+  ; part of the tree extracted, even though the embedded archive is intact), so retry a couple of
+  ; times before declaring the install broken.
+  StrCpy $R1 0
+  payload_retry:
   nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x "$PLUGINSDIR\payload.7z" -o"$INSTDIR" -y -bso0 -bsp0'
   Pop $0
+  ${If} $0 != 0
+    IntOp $R1 $R1 + 1
+    ${If} $R1 < 3
+      DetailPrint "解压安装文件失败（7z 退出码 $0），1.5 秒后重试（第 $R1 次）…"
+      Sleep 1500
+      Goto payload_retry
+    ${EndIf}
+  ${EndIf}
   ${If} $0 != 0
     ${If} ${Silent}
       SetErrorLevel 1
@@ -301,8 +314,18 @@ Section "LinkBots-win7" SecInstall
   ${EndIf}
   ${If} $5 == "fresh"
     DetailPrint "正在解压出厂插件和技能到 data…"
+    StrCpy $R2 0
+    factory_fresh_retry:
     nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x "$PLUGINSDIR\factory.7z" -o"$INSTDIR\data" -y -bso0 -bsp0'
     Pop $4
+    ${If} $4 != 0
+      IntOp $R2 $R2 + 1
+      ${If} $R2 < 3
+        DetailPrint "解压出厂内容失败（7z 退出码 $4），1.5 秒后重试（第 $R2 次）…"
+        Sleep 1500
+        Goto factory_fresh_retry
+      ${EndIf}
+    ${EndIf}
     ${If} $4 != 0
       ${If} ${Silent}
         SetErrorLevel 5
@@ -323,8 +346,18 @@ Section "LinkBots-win7" SecInstall
     ${EndIf}
   ${Else}
     DetailPrint "正在更新出厂插件和技能（保留用户修改）…"
+    StrCpy $R2 0
+    factory_merge_retry:
     nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x "$PLUGINSDIR\factory.7z" -o"$PLUGINSDIR\factory-new" -y -bso0 -bsp0'
     Pop $4
+    ${If} $4 != 0
+      IntOp $R2 $R2 + 1
+      ${If} $R2 < 3
+        DetailPrint "解压新出厂内容失败（7z 退出码 $4），1.5 秒后重试（第 $R2 次）…"
+        Sleep 1500
+        Goto factory_merge_retry
+      ${EndIf}
+    ${EndIf}
     ${If} $4 != 0
       ${If} ${Silent}
         SetErrorLevel 5
@@ -405,11 +438,10 @@ Section "Uninstall"
   ; remove-tree.ps1, which matches them by their own executable path - never by command line (a
   ; command line mentioning the install path belongs to an unrelated caller). The install dir goes
   ; through the environment, so quotes in the path are safe.
+  ; The helper must run on the SYSTEM PowerShell, NOT the bundled pwsh: that one lives inside the
+  ; tree being deleted, so it would match its own removal rule and its DLLs would stay locked.
   System::Call 'Kernel32::SetEnvironmentVariableW(w "LINKBOTS_UNINST_DIR", w "$INSTDIR")'
   StrCpy $9 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
-  ${If} ${FileExists} "$INSTDIR\app\runtime\pwsh\pwsh.exe"
-    StrCpy $9 "$INSTDIR\app\runtime\pwsh\pwsh.exe"
-  ${EndIf}
   Delete "$DESKTOP\LinkBots-win7.lnk"
   Delete "$SMPROGRAMS\LinkBots-win7.lnk"
   ; ---- delete the install tree and the per-user state ----
@@ -423,10 +455,11 @@ Section "Uninstall"
     CopyFiles "$INSTDIR\app\install\${REMOVE_TREE_NAME}" "$PLUGINSDIR\${REMOVE_TREE_NAME}"
   ${EndIf}
   ${If} ${FileExists} "$PLUGINSDIR\${REMOVE_TREE_NAME}"
-    ; pwsh 7 (.NET 6+) handles the long paths; Windows PowerShell 5.1 is the Win7 fallback.
-    StrCpy $8 "$9"
-    ${If} ${FileExists} "$INSTDIR\app\runtime\pwsh\pwsh.exe"
-      StrCpy $8 "$INSTDIR\app\runtime\pwsh\pwsh.exe"
+    ; Always the system PowerShell: the bundled pwsh lives inside the tree being deleted (its DLLs
+    ; would stay locked, and its process would match the helper's own removal rule).
+    StrCpy $8 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+    ${IfNot} ${FileExists} "$8"
+      StrCpy $8 "$9"
     ${EndIf}
     nsExec::ExecToLog '"$8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\${REMOVE_TREE_NAME}"'
     Pop $7

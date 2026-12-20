@@ -60,6 +60,13 @@ check(helper.includes("$prefix = $dir.TrimEnd('\\') + '\\'"), 'helper matches on
 check(helper.includes('$exe.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)'),
   'helper matches processes by executable path only');
 check(!helper.includes('$_.CommandLine.IndexOf'), 'helper never matches processes by command line');
+// The helper must not kill itself: it may run from the tree it deletes (review finding, blocking).
+check(helper.includes('if ($_.ProcessId -eq $PID) { return $false }'), 'helper excludes its own process from the kill list');
+// ...and it must not be launched from the bundled pwsh inside the tree (its DLLs would stay locked).
+check(nsi.includes('StrCpy $8 "$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe"'),
+  'NSIS runs the helper on the system PowerShell');
+check(!nsi.includes('StrCpy $8 "$INSTDIR\\app\\runtime\\pwsh\\pwsh.exe"'),
+  'NSIS no longer runs the helper from the bundled pwsh');
 // The old inline NSIS kill (which matched by command line) must be gone: it ran before the helper
 // and could stop unrelated processes (review finding on PR #5).
 check(!nsi.includes('CommandLine.IndexOf'), 'NSIS no longer carries the command-line process kill');
