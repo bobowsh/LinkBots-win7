@@ -189,7 +189,6 @@ namespace LinkBotsWin7
                     LogFile = Path.Combine(appData, "logs", "host.log"),
                     PrimaryRuntimeDir = ShellPaths.PrimaryRuntimeDir(appDir),
                     PwshDir = ShellPaths.PwshDir(appDir),
-                    OfficeCliDir = Path.Combine(appDir, "officecli"),
                     PreWindows8 = ShellPaths.IsPreWindows8(),
                 });
 
@@ -257,8 +256,10 @@ namespace LinkBotsWin7
         /// <summary>
         /// Evergreen (system WebView2) when the host supports it and reports a newer version; the
         /// bundled Fixed 109 otherwise. Windows 7 has no Evergreen at all, so it always takes Fixed
-        /// 109. A failed Evergreen creation also falls back to the bundled runtime when present, so
-        /// removing/updating the system WebView2 can never leave the shell unable to start.
+        /// 109. A failed Evergreen creation falls back to a Fixed 109 runtime when one is installed;
+        /// when the installer skipped the bundled runtime (it does that when the system WebView2 is
+        /// already newer) there is nothing to fall back to, so the failure names the fix instead of
+        /// leaving the user with a dead window.
         /// </summary>
         private async Task<CoreWebView2Environment> CreateWebView2EnvironmentAsync(string appDir, string userDataFolder)
         {
@@ -270,6 +271,7 @@ namespace LinkBotsWin7
                 available,
                 Environment.GetEnvironmentVariable(WebView2Selection.ForceFixedEnv));
 
+            Exception evergreenError = null;
             if (mode == WebView2Mode.Evergreen)
             {
                 try
@@ -281,6 +283,7 @@ namespace LinkBotsWin7
                 }
                 catch (Exception error)
                 {
+                    evergreenError = error;
                     WriteWebView2ModeLog("Evergreen unavailable (" + error.Message + "); falling back to Fixed "
                         + ShellPaths.FixedWebView2Version);
                 }
@@ -288,9 +291,17 @@ namespace LinkBotsWin7
 
             var fixedDir = ShellPaths.FindWebView2Dir(appDir, name => Environment.GetEnvironmentVariable(name));
             if (fixedDir == null)
+            {
+                if (evergreenError != null)
+                    throw new InvalidOperationException(
+                        "系统 WebView2 初始化失败（" + evergreenError.Message + "），且本机没有随包的 WebView2 Fixed Version "
+                        + ShellPaths.FixedWebView2Version + " 运行时（安装时系统 WebView2 版本更高，已跳过随包安装）。"
+                        + "请先运行安装包同目录的 WebView2-Fixed-" + ShellPaths.FixedWebView2Version
+                        + "-Setup.exe，或修复/重装系统的 WebView2 Runtime 后重试。");
                 throw new InvalidOperationException(
                     "找不到 WebView2 Fixed Version " + ShellPaths.FixedWebView2Version + " 运行时：它应在 %LOCALAPPDATA%\\WebView2\\"
                     + ShellPaths.FixedWebView2Version + "（安装器放入）或程序目录的 WebView2\\ 下，也可设置 LINKBOTS_WIN7_WEBVIEW2_DIR。");
+            }
             WriteWebView2ModeLog("Fixed " + ShellPaths.FixedWebView2Version + " (" + fixedDir + ")");
             return await CoreWebView2Environment.CreateAsync(fixedDir, userDataFolder);
         }

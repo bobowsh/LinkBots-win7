@@ -5,11 +5,12 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\verify-runtime.ps1 [-AppDir <dist\stage\app>] [-DshWin7AppDir <extracted dsh-win7 app dir>]
 #
 # Checks:
-#   - shell: net45 exe (v4.5 config), boot page, WebView2 SDK, factory payload, officecli
+#   - shell: net45 exe (v4.5 config), boot page, WebView2 SDK, factory payload (no officecli: DW-6)
 #   - WebView2 Fixed Version 109.0.1518.78 (msedgewebview2.exe file version)
 #   - dsh 0.3.0-rc.3 runtime + dsh-win7 patched node.exe v24.22.3, pwsh 7.2.24, primary-runtime (Python)
-#   - every win7-runtime-overlay entry (dshw7/dshlo/dsho, dshlo/dsoffice, pty-winpty, rg.exe, libvips,
-#     onnxruntime, libreoffice-kit lib) is present and identical to the dsh-win7 installer payload
+#   - every win7-runtime-overlay entry (dshw7/dsho, pty-winpty, rg.exe, libvips, onnxruntime) is
+#     present and identical to the dsh-win7 installer payload; the LibreOffice overlay entries are
+#     intentionally skipped because DW-6 removes the whole LibreOffice engine from the package
 #   - the Win7-patched Python native files in primary-runtime (cryptography dshw7, onnxruntime dsho,
 #     pymupdf dshmu) are present and identical to the installer payload
 #   - no .pdb anywhere
@@ -142,7 +143,9 @@ Check $fmOk $fmMsg
 $factoryPkg = Join-Path (Split-Path -Parent $AppDir) 'factory.7z'
 $installedData = Join-Path (Split-Path -Parent $AppDir) 'data\.factory-manifest.json'
 Check ((Test-Path -LiteralPath $factoryPkg) -or (Test-Path -LiteralPath $installedData)) 'factory package: factory.7z in the stage dir or installed data manifest present'
-Check (Test-Path -LiteralPath (Join-Path $AppDir 'officecli\runtime\officecli.exe')) 'factory: officecli'
+# DW-6 / #4: officecli (binary + skill) is removed from the package.
+Check (-not (Test-Path -LiteralPath (Join-Path $AppDir 'officecli\runtime\officecli.exe'))) 'DW-6: officecli tool removed (no officecli\runtime\officecli.exe)'
+Check (-not (Test-Path -LiteralPath (Join-Path $AppDir 'factory\skills\officecli'))) 'DW-6: officecli skill removed (no factory\skills\officecli)'
 
 # ---- WebView2 Fixed Version 109 ----
 $wv2Exe = Join-Path $wv2 'msedgewebview2.exe'
@@ -197,6 +200,9 @@ if (Test-Path -LiteralPath $manifestPath) {
   $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
   foreach ($entry in $manifest.entries) {
     $rel = $entry.path -replace '^node_modules/', ''
+    # DW-6: LibreOffice is intentionally not shipped; skip its overlay entries here and assert
+    # absence explicitly below instead of treating the missing files as a verification failure.
+    if ($rel -like '*libreoffice-kit*') { continue }
     if ($rel -like '*pty-winpty') {
       foreach ($f in @('index.js', 'package.json', 'bin\winpty.dll', 'bin\winpty-agent.exe')) {
         $target = Join-Path $dshRuntime ('node_modules\' + $rel + '\' + $f)
@@ -220,6 +226,7 @@ if (Test-Path -LiteralPath $manifestPath) {
   foreach ($entry in $manifest.entries) {
     if (-not $entry.replaces) { continue }
     $rel = $entry.path -replace '^node_modules/', ''
+    if ($rel -like '*libreoffice-kit*') { continue }  # DW-6: intentionally removed
     $target = Join-Path $dshRuntime ('node_modules\' + $rel)
     $targetHash = Sha256 $target
     Check ($targetHash -ne $null -and $targetHash -ne $entry.replaces) "overlay: $rel is the Win7-patched file (differs from upstream $($entry.replaces.Substring(0,12))…)"
@@ -256,6 +263,20 @@ if ((Test-Path -LiteralPath $check109) -and (Test-Path -LiteralPath $nodeForChec
   Check ($scanCode -eq 0) 'chromium109: browser bundles covered (JS polyfills, CSS color-mix/light-dark fallback, dsh-bots patch)'
   if ($scanCode -ne 0) { $scanOutput | ForEach-Object { Write-Host "  $_" } }
 }
+
+# ---- DW-6: the LibreOffice engine is intentionally absent (issue #4) ----
+# dsh-office-kit itself stays mounted so Office tools fail cleanly with an "unavailable" message
+# instead of crashing; only the engine packages are removed. The WASM package must not be present,
+# otherwise Kit could silently fall back to it, which the removal decision forbids.
+$loAbsent = @(
+  'node_modules\@deepseek-ai\libreoffice-kit-win32-x64',
+  'node_modules\@deepseek-ai\libreoffice-kit-wasm',
+  'node_modules\@deepseek-ai\libreoffice-kit'
+)
+foreach ($rel in $loAbsent) {
+  Check (-not (Test-Path -LiteralPath (Join-Path $dshRuntime $rel))) "DW-6: removed $rel"
+}
+Check (Test-Path -LiteralPath (Join-Path $dshRuntime 'node_modules\@deepseek-ai\dsh-office-kit\package.json')) 'DW-6: dsh-office-kit provider kept for a clean "unavailable" tool result'
 
 # ---- no debug symbols ----
 $pdbCount = @(Get-ChildItem -LiteralPath $AppDir -Recurse -File -Filter *.pdb -ErrorAction SilentlyContinue).Count

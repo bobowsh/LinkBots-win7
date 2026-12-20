@@ -28,9 +28,6 @@ namespace LinkBotsWin7
         /// <summary>app\runtime\pwsh: dsh-win7's PowerShell 7, put on PATH on Windows 7 (as the Electron shell does).</summary>
         public string PwshDir { get; set; }
 
-        /// <summary>app\officecli: the bundled OfficeCLI tool; its bin is put on PATH and OFFICECLI_BIN set.</summary>
-        public string OfficeCliDir { get; set; }
-
         /// <summary>True on Windows 7 / Server 2008 R2: prepend the bundled pwsh to PATH.</summary>
         public bool PreWindows8 { get; set; }
 
@@ -207,14 +204,6 @@ namespace LinkBotsWin7
                 env["DSH_PRIMARY_RUNTIME"] = options.PrimaryRuntimeDir;
 
             var prepend = new List<string>();
-            if (!string.IsNullOrWhiteSpace(options.OfficeCliDir) && Directory.Exists(options.OfficeCliDir))
-            {
-                var officeCli = options.OfficeCliDir;
-                var exe = Path.Combine(officeCli, "runtime", "officecli.exe");
-                if (File.Exists(exe)) env["OFFICECLI_BIN"] = exe;
-                var bin = Path.Combine(officeCli, "bin");
-                if (Directory.Exists(bin)) prepend.Add(bin);
-            }
             if (options.PreWindows8 && !string.IsNullOrWhiteSpace(options.PwshDir) && File.Exists(Path.Combine(options.PwshDir, "pwsh.exe")))
                 prepend.Add(options.PwshDir);
             if (prepend.Count > 0)
@@ -236,13 +225,6 @@ namespace LinkBotsWin7
             sb.Append("set \"DSH_TELEMETRY_DISABLED=").Append(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DSH_TELEMETRY_DISABLED")) ? "1" : Environment.GetEnvironmentVariable("DSH_TELEMETRY_DISABLED")).Append("\"\r\n");
             if (!string.IsNullOrWhiteSpace(options.PrimaryRuntimeDir) && Directory.Exists(options.PrimaryRuntimeDir))
                 sb.Append("set \"DSH_PRIMARY_RUNTIME=").Append(options.PrimaryRuntimeDir).Append("\"\r\n");
-            if (!string.IsNullOrWhiteSpace(options.OfficeCliDir) && Directory.Exists(options.OfficeCliDir))
-            {
-                var exe = Path.Combine(options.OfficeCliDir, "runtime", "officecli.exe");
-                if (File.Exists(exe)) sb.Append("set \"OFFICECLI_BIN=").Append(exe).Append("\"\r\n");
-                var bin = Path.Combine(options.OfficeCliDir, "bin");
-                if (Directory.Exists(bin)) sb.Append("set \"PATH=").Append(bin).Append(";%PATH%\"\r\n");
-            }
             if (options.PreWindows8 && !string.IsNullOrWhiteSpace(options.PwshDir) && File.Exists(Path.Combine(options.PwshDir, "pwsh.exe")))
                 sb.Append("set \"PATH=").Append(options.PwshDir).Append(";%PATH%\"\r\n");
             sb.Append("\"").Append(options.NodeExe).Append("\" ").Append(BuildArguments(options)).Append("\r\n");

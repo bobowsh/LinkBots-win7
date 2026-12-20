@@ -30,7 +30,7 @@ $runtimeSrc = Join-Path $app 'app\resources\runtime'
 $asarDsh = Join-Path $app 'asar\dsh'
 $unpackedDsh = Join-Path $app 'app\resources\app.asar.unpacked\dsh'
 $nodeExe = Join-Path $runtimeSrc 'primary-runtime\dependencies\node\bin\node.exe'
-foreach ($p in @($asarDsh, $unpackedDsh, $nodeExe, (Join-Path $WebView2Dir 'msedgewebview2.exe'), (Join-Path $FactorySourceDir 'factory'), (Join-Path $FactorySourceDir 'officecli'))) {
+foreach ($p in @($asarDsh, $unpackedDsh, $nodeExe, (Join-Path $WebView2Dir 'msedgewebview2.exe'), (Join-Path $FactorySourceDir 'factory'))) {
   if (-not (Test-Path -LiteralPath $p)) { throw "missing input: $p" }
 }
 
@@ -51,6 +51,24 @@ $runtimeDst = Join-Path $OutDir 'runtime\dsh-runtime'
 Copy-Tree $asarDsh $runtimeDst
 Copy-Tree $unpackedDsh $runtimeDst
 
+# DW-6 / issue #4: remove the LibreOffice engine from the shipped tree. The dsh-office-kit README
+# says application packaging must reject a missing native engine instead of silently falling back
+# to WASM; here the removal is an explicit product decision (the shell gives up Office preview /
+# conversion / recalculation / legacy-format opening). All three engine packages are removed, so no
+# WASM engine is left to be silently selected. verify-runtime asserts all three are absent.
+$libreOfficePackages = @(
+  'node_modules\@deepseek-ai\libreoffice-kit-win32-x64',
+  'node_modules\@deepseek-ai\libreoffice-kit-wasm',
+  'node_modules\@deepseek-ai\libreoffice-kit'
+)
+foreach ($rel in $libreOfficePackages) {
+  $target = Join-Path $runtimeDst $rel
+  if (Test-Path -LiteralPath $target) {
+    Write-Host "DW-6: removing LibreOffice package $rel"
+    Remove-Item -LiteralPath $target -Recurse -Force
+  }
+}
+
 # 3. the dsh-win7 primary runtime (Win7-patched node.exe, Python, pnpm, wheels). The shell and
 # officecli use its node.exe directly; there is no second runtime\node.exe copy.
 Copy-Tree (Join-Path $runtimeSrc 'primary-runtime') (Join-Path $OutDir 'runtime\primary-runtime')
@@ -61,9 +79,17 @@ Copy-Tree (Join-Path $runtimeSrc 'pwsh') (Join-Path $OutDir 'runtime\pwsh')
 # 5. WebView2 Fixed Version 109.0.1518.78 (the last Win7-compatible Chromium: 109)
 Copy-Tree $WebView2Dir (Join-Path $OutDir 'WebView2')
 
-# 6. LinkBots factory payload and officecli (same as LinkBotsCs)
+# 6. LinkBots factory payload (the officecli tool is not shipped: DW-6 / issue #4)
 Copy-Tree (Join-Path $FactorySourceDir 'factory') (Join-Path $OutDir 'factory')
-Copy-Tree (Join-Path $FactorySourceDir 'officecli') (Join-Path $OutDir 'officecli')
+# DW-6 / issue #4: officecli (the OfficeCLI binary and its skill) is not shipped any more. The skill
+# points at a tool that no longer exists, so drop it from the factory tree too.
+$officeCliSkill = Join-Path $OutDir 'factory\skills\officecli'
+if (Test-Path -LiteralPath $officeCliSkill) {
+  Write-Host 'DW-6: removing the officecli skill from factory\skills'
+  Remove-Item -LiteralPath $officeCliSkill -Recurse -Force
+}
+$officeCliDir = Join-Path $OutDir 'officecli'
+if (Test-Path -LiteralPath $officeCliDir) { Remove-Item -LiteralPath $officeCliDir -Recurse -Force }
 # 6b. factory skills vendored in this repo (answer-me-with-html 0.6.5). Copy each skill directory
 # over the LinkBotsCs factory so the installer's factory.7z seeds it into data\skills on install.
 $repoSkills = Join-Path $root 'factory-skills'
@@ -211,9 +237,6 @@ if ((Test-Path -LiteralPath $dshBotsDir) -and (Test-Path -LiteralPath $stageNode
   & $stageNode (Join-Path $root 'scripts\patch-dsh-bots-client.mjs') $dshBotsDir
   if ($LASTEXITCODE -ne 0) { throw "patch-dsh-bots-client failed: $LASTEXITCODE" }
 }
-$cmd = "@echo off`r`n`"%~dp0..\..\runtime\primary-runtime\dependencies\node\bin\node.exe`" `"%~dp0officecli.js`" %*`r`n"
-Set-Content -Path (Join-Path $OutDir 'officecli\bin\officecli.cmd') -Value $cmd -Encoding ASCII
-
 # No debug symbols in the shipped tree.
 Get-ChildItem $OutDir -Recurse -File -Filter *.pdb -ErrorAction SilentlyContinue | Remove-Item -Force
 
