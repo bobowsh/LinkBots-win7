@@ -46,10 +46,10 @@ namespace LinkBotsWin7
             yield return Path.Combine(appDir, "runtime");
         }
 
-        /// <summary>A node.exe next to the runtime first, then a node on PATH.</summary>
+        /// <summary>The bundled node.exe under primary-runtime first, then a node on PATH.</summary>
         public static string FindNodeExe(string appDir, string pathEnv)
         {
-            var bundled = Path.Combine(appDir, "runtime", "node.exe");
+            var bundled = Path.Combine(appDir, "runtime", "primary-runtime", "dependencies", "node", "bin", "node.exe");
             if (File.Exists(bundled)) return bundled;
             foreach (var dir in (pathEnv ?? string.Empty).Split(new[] { Path.PathSeparator }, StringSplitOptions.RemoveEmptyEntries))
             {

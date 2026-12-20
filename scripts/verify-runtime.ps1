@@ -34,7 +34,7 @@ function Sha256([string]$Path) {
 }
 
 if (-not (Test-Path -LiteralPath $AppDir)) { Write-Host "missing app dir: $AppDir"; exit 1 }
-$nodeExe = Join-Path $AppDir 'runtime\node.exe'
+$nodeExe = Join-Path $AppDir 'runtime\primary-runtime\dependencies\node\bin\node.exe'
 $dshRuntime = Join-Path $AppDir 'runtime\dsh-runtime'
 $primary = Join-Path $AppDir 'runtime\primary-runtime'
 $pwshDir = Join-Path $AppDir 'runtime\pwsh'
@@ -75,15 +75,29 @@ if (Test-Path -LiteralPath $botsBuildPath) {
   $botsBuild = Get-Content -LiteralPath $botsBuildPath -Raw | ConvertFrom-Json
   $botsBuildOk = $botsBuild.commit -match '^[0-9a-f]{40}$'
   $botsRepo = 'E:\dsbot-work\dsh-bots'
-  if ($botsBuildOk -and (Test-Path -LiteralPath (Join-Path $botsRepo '.git'))) {
-    $originMain = (& git -C $botsRepo rev-parse --verify origin/main 2>$null | Select-Object -First 1)
-    if ($originMain -match '^[0-9a-f]{40}$') {
-      if ($originMain -ne $botsBuild.commit) {
-        $botsBuildOk = $false
-        $botsBuildMsg = "factory: dsh-bots is stale (packaged $($botsBuild.commit.Substring(0,7)), origin/main is $($originMain.Substring(0,7)))"
-      } else {
-        $botsBuildMsg = "factory: dsh-bots from origin/main $($botsBuild.commit.Substring(0,7)) (version $($botsBuild.version), fetched=$($botsBuild.fetched))"
+  $expectedMain = ''
+  $expectedLabel = 'origin/main'
+  # Prefer GitHub's current main when gh is available; fall back to the local origin/main ref.
+  $ghCmd = Get-Command gh -ErrorAction SilentlyContinue
+  if ($botsBuildOk -and $ghCmd) {
+    try {
+      $apiJson = (& gh api 'repos/bobowsh/dsh-bots/commits/main' 2>$null | Out-String)
+      if ($LASTEXITCODE -eq 0 -and $apiJson) {
+        $apiObj = $apiJson | ConvertFrom-Json
+        if ($apiObj.sha -match '^[0-9a-f]{40}$') { $expectedMain = $apiObj.sha; $expectedLabel = 'GitHub main' }
       }
+    } catch { }
+  }
+  if (-not $expectedMain -and (Test-Path -LiteralPath (Join-Path $botsRepo '.git'))) {
+    $originMain = (& git -C $botsRepo rev-parse --verify origin/main 2>$null | Select-Object -First 1)
+    if ($originMain -match '^[0-9a-f]{40}$') { $expectedMain = $originMain }
+  }
+  if ($botsBuildOk -and $expectedMain) {
+    if ($expectedMain -ne $botsBuild.commit) {
+      $botsBuildOk = $false
+      $botsBuildMsg = "factory: dsh-bots is stale (packaged $($botsBuild.commit.Substring(0,7)), $expectedLabel is $($expectedMain.Substring(0,7)))"
+    } else {
+      $botsBuildMsg = "factory: dsh-bots from $expectedLabel $($botsBuild.commit.Substring(0,7)) (version $($botsBuild.version), fetched=$($botsBuild.fetched), source=$($botsBuild.source))"
     }
   }
   if ($botsBuildOk) {
@@ -117,7 +131,8 @@ if (Test-Path -LiteralPath $fmPath) {
 }
 Check $fmOk $fmMsg
 $factoryPkg = Join-Path (Split-Path -Parent $AppDir) 'factory.7z'
-Check (Test-Path -LiteralPath $factoryPkg) 'factory package: factory.7z in the stage dir (installer extracts it into data\)'
+$installedData = Join-Path (Split-Path -Parent $AppDir) 'data\.factory-manifest.json'
+Check ((Test-Path -LiteralPath $factoryPkg) -or (Test-Path -LiteralPath $installedData)) 'factory package: factory.7z in the stage dir or installed data manifest present'
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'officecli\runtime\officecli.exe')) 'factory: officecli'
 
 # ---- WebView2 Fixed Version 109 ----
@@ -143,7 +158,8 @@ if (Test-Path -LiteralPath $frontend) {
 if (Test-Path -LiteralPath $nodeExe) {
   $nodeVersion = (& $nodeExe --version 2>$null | Out-String).Trim()
   Check ($nodeVersion -eq 'v24.22.3') "patched node.exe runs and is v24.22.3 (found $nodeVersion)"
-} else { Check $false 'runtime\node.exe' }
+} else { Check $false 'runtime\primary-runtime\dependencies\node\bin\node.exe' }
+Check (-not (Test-Path -LiteralPath (Join-Path $AppDir 'runtime\node.exe'))) 'runtime: no duplicate runtime\node.exe'
 if (Test-Path -LiteralPath $DshWin7AppDir) {
   $srcNode = Join-Path $DshWin7AppDir 'app\resources\runtime\primary-runtime\dependencies\node\bin\node.exe'
   Check ((Sha256 $nodeExe) -ne $null -and (Sha256 $nodeExe) -eq (Sha256 $srcNode)) 'patched node.exe matches the dsh-win7 installer payload'
@@ -224,7 +240,7 @@ Check (Test-Path -LiteralPath (Join-Path $pySite 'pymupdf\_mupdf.pyd')) 'primary
 
 # ---- Chromium 109 browser-bundle inventory (CSS color-mix/light-dark fallback, JS polyfills, dsh-bots patch) ----
 $check109 = Join-Path $root 'scripts\check-chromium109.mjs'
-$nodeForCheck = Join-Path $AppDir 'runtime\node.exe'
+$nodeForCheck = Join-Path $AppDir 'runtime\primary-runtime\dependencies\node\bin\node.exe'
 if ((Test-Path -LiteralPath $check109) -and (Test-Path -LiteralPath $nodeForCheck)) {
   $scanOutput = & $nodeForCheck $check109 $AppDir 2>&1
   $scanCode = $LASTEXITCODE

@@ -113,9 +113,9 @@ namespace LinkBotsWin7.Tests
             Check(ShellPaths.PwshDir("D:\\x\\app") == Path.Combine("D:\\x\\app", "runtime", "pwsh"), "PwshDir points at runtime\\pwsh");
 
             var appDir = Path.Combine(temp, "app");
-            Directory.CreateDirectory(Path.Combine(appDir, "runtime"));
-            File.WriteAllText(Path.Combine(appDir, "runtime", "node.exe"), "");
-            Check(ShellPaths.FindNodeExe(appDir, "") == Path.Combine(appDir, "runtime", "node.exe"),
+            Directory.CreateDirectory(Path.Combine(appDir, "runtime", "primary-runtime", "dependencies", "node", "bin"));
+            File.WriteAllText(Path.Combine(appDir, "runtime", "primary-runtime", "dependencies", "node", "bin", "node.exe"), "");
+            Check(ShellPaths.FindNodeExe(appDir, "") == Path.Combine(appDir, "runtime", "primary-runtime", "dependencies", "node", "bin", "node.exe"),
                 "FindNodeExe finds the bundled node.exe first");
             var pathDir = Path.Combine(temp, "onpath");
             Directory.CreateDirectory(pathDir);

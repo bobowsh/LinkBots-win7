@@ -29,7 +29,7 @@ LinkBots 的 Windows 7 轻量桌面壳：一个 .NET Framework 4.5 的 WinForms 
 ; 发布目录里是 3 个文件，必须放在同一目录：
 ;   LinkBots-win7-Setup.exe
 ;   NDP451-KB2858728-x86-x64-AllOS-ENU.exe        （.NET Framework 4.5.1 离线安装器，独立文件）
-;   WebView2-Fixed-109.0.1518.78.7z               （WebView2 Fixed Version 109 运行时，独立文件）
+;   WebView2-Fixed-109.0.1518.78-Setup.exe               （WebView2 Fixed Version 109 运行时，独立文件）
 LinkBots-win7-Setup.exe                ; 交互安装（默认 %LOCALAPPDATA%\LinkBots-win7）
 LinkBots-win7-Setup.exe /S             ; 静默安装
 LinkBots-win7-Setup.exe /S /D=C:\Programs\LinkBots-win7
@@ -38,7 +38,7 @@ LinkBots-win7-Setup.exe /S /D=C:\Programs\LinkBots-win7
 
 - **前置检测（缺什么才装什么，两个安装包不再嵌进 Setup）**：
   - .NET：读 `NDP\v4\Full` 的 `Release`，`>= 378389`（4.5+，Win10/11 自带 4.8）直接跳过；缺失时运行**同目录**的 `NDP451-KB2858728-x86-x64-AllOS-ENU.exe /q /norestart`（需要管理员权限）。
-  - WebView2：检查 `%LOCALAPPDATA%\WebView2\109.0.1518.78\msedgewebview2.exe` 与 `109.0.1518.78.manifest`；齐全就跳过，缺失时用随 Setup 的 `7za.exe` 解压**同目录**的 `WebView2-Fixed-109.0.1518.78.7z` 到该目录。
+  - WebView2：检查 `%LOCALAPPDATA%\WebView2\109.0.1518.78\msedgewebview2.exe` 与 `109.0.1518.78.manifest`；齐全就跳过，缺失时静默运行**同目录**的 `WebView2-Fixed-109.0.1518.78-Setup.exe /S` 装到该目录（这个安装包单独运行也支持 `/S` 和 `/D=<目录>`，检测到运行时完整就跳过）。
   - 出厂内容：`factory.7z`（嵌入在 Setup 内）在安装步骤里解压到 `data\`——全新安装直接解到 `data` 并校验/记录 manifest（`seed-factory.mjs record`）；升级则解到临时目录后按 manifest 合并（`seed-factory.mjs merge`，规则见「壳做了什么」）。
   - 缺少同目录的前置文件时：静默返回错误码（.NET 缺文件 3、WebView2 缺文件或解压失败 4、出厂内容解压/校验失败 5），交互模式弹提示后中止。
   - 缺 `.NET` 且安装器返回需要重启（3010/1641）时：静默返回 3010，交互模式提示重启。
@@ -54,9 +54,10 @@ LinkBots-win7-Setup.exe /S /D=C:\Programs\LinkBots-win7
 
 - **启动页**：与 Electron 版 LinkBots 相同的 `boot\boot.html`（LB 图标、标题、进度条、失败块；通过虚拟域名 `https://linkbotwin7.boot/` 提供），旁边带窗口控制按钮。
 - **无边框窗口**：`FormBorderStyle.None` + 1px 边框（`WindowBorder`），页面上注入 40px 标题栏拖拽带与最小化/最大化/关闭按钮（消息由 `webMessage` 回传 `MainForm`）。
-- **DSH Host**：启动 `runtime\node.exe runtime\dsh-runtime\node_modules\@deepseek-ai\dsh\lib\bin.js --profile linkbot --port <p> --no-open`，从 stdout 读带 token 的 URL，回环地址之外不导航；日志写入 `%APPDATA%\LinkBots-win7\logs\host.log`（token 已脱敏）。
+- **DSH Host**：启动 `runtime\primary-runtime\dependencies\node\bin\node.exe runtime\dsh-runtime\node_modules\@deepseek-ai\dsh\lib\bin.js --profile linkbot --port <p> --no-open`，从 stdout 读带 token 的 URL，回环地址之外不导航；日志写入 `%APPDATA%\LinkBots-win7\logs\host.log`（token 已脱敏）。
   - 启动时清理父进程残留的 `DSH_*` / `LINKBOT_*` 环境变量，设置 `DSH_HOME`（安装根目录的 `data\`）、`DSH_PRIMARY_RUNTIME`（`runtime\primary-runtime`）、`OFFICECLI_BIN`；Win7 上把 `runtime\pwsh` 加进 `PATH`。
   - 端口保存在 `%APPDATA%\LinkBots-win7\host-port.json`（同一端口保持同一 origin 存储）。
+  - 运行时只有一份 node.exe：`runtime\primary-runtime\dependencies\node\bin\node.exe`（93,710,848 B，sha256 `5fb836bb4a8b09779a8d17ac529d256328ba1918ff00f00c6e28fe143a005d39`）。壳、officecli、安装器和构建脚本都直接用它；不再保留 `runtime\node.exe`（升级时安装器会删掉旧版留下的这个副本）。`DSH_PRIMARY_RUNTIME` 指向 `runtime\primary-runtime`，DSH 的 workspace-dependencies 路径与复制行为保持原样，无需打补丁。
   - **出厂内容由安装器放进 data，启动时不再复制/解压**：`factory.7z`（`app\factory\plugins` → `data\profiles\linkbot\node_modules`、`app\factory\skills` → `data\skills`、以及 `linkbot` profile 模板 `package.json`/`cordis.patch.yml`/`pnpm-workspace.yaml`）在安装步骤里直接解压到 `<安装根>\data`；同时写入 `data\.factory-manifest.json`（每个出厂文件的 SHA-256）。启动时 `FactorySeed.Seeded` 看到 manifest 就什么都不拷，只保留 `ProfileBootstrap.Ensure`/`MergeBundles`（仅在缺 bundle 时补 `package.json`）。便携/开发运行（没有 manifest）才在首次启动复制一次并写 `data\.factory-seeded`。
   - **升级时的出厂覆盖策略**（`scripts/seed-factory.mjs`，安装时运行）：安装器把新 `factory.7z` 解到临时目录后逐文件比对——与新版相同的跳过；还是旧出厂内容的（hash 等于旧 manifest）更新为新版；**被用户改过的文件（hash 不等于旧 manifest）和用户自己放进去的文件一律保留**；旧版有、新版删掉的出厂文件只有在未被用户改过时才删除；profile 模板文件（`package.json`/`cordis.patch.yml`/`pnpm-workspace.yaml`）已存在时永不覆盖（新 bundle 由启动时 `MergeBundles` 补）；没有旧 manifest 的老安装（旧版首启复制的那种）按“出厂路径覆盖”升一次，之后就有 manifest 了。
   - 出厂 bundle 列表：`@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`、`@kadaliao/dsh-bots`、`dsh-screenshot`、`dsh-weknora-library`、`dshmarket`、`@deepseek-ai/dsh-experimental-forge-bundle`。
@@ -76,18 +77,19 @@ LinkBots-win7-Setup.exe /S /D=C:\Programs\LinkBots-win7
 
 | 位置 | 内容 |
 |---|---|
-| `app\runtime\node.exe` | Node **24.22.3** 源码 + `win7-fixes/node/v24.22.3` 的 7 个补丁编译的 Win7 版 node |
+| `app\runtime\primary-runtime\dependencies\node\bin\node.exe` | Node **24.22.3** 源码 + `win7-fixes/node/v24.22.3` 的 7 个补丁编译的 Win7 版 node（唯一一份 node.exe） |
+| `app\runtime\primary-runtime\runtime.json` | 运行时元数据（desktopVersion、Python/Node/pnpm 版本与 Python 包版本）；`DSH_PRIMARY_RUNTIME` 指向 `app\runtime\primary-runtime` |
 | `app\runtime\dsh-runtime\` | DSH **0.3.0-rc.3** 运行时（asar 里的 dsh 树 + 解包的原生模块） |
 | ↳ `node_modules\@img\sharp-win32-x64\lib\` | `dshw7.dll`、替换后的 `libvips-42.dll`（`WaitOnAddress`/`ProcessPrng` 兼容层） |
 | ↳ `node_modules\@deepseek-ai\libreoffice-kit-win32-x64\bin\` | `dshlo.dll`、替换后的 `dsoffice.exe`；`libreoffice-kit\lib\{index,cli}.js` |
 | ↳ `node_modules\sherpa-onnx-win-x64\` | `dsho.dll`、替换后的 `onnxruntime.dll` |
 | ↳ `node_modules\@dsh-win7\pty-winpty\` | winpty 终端（代替 Win10+ 的 ConPTY） |
 | ↳ `node_modules\@vscode\ripgrep-win32-x64\bin\rg.exe` | 用 Win7 目标编译的 ripgrep 15.0.0 |
-| `app\runtime\primary-runtime\` | 自带 Python（PythonVista 3.12.14）+ 依赖；其中 PyMuPDF 的 `dshmu.dll`、cryptography 的 `dshw7.dll`、onnxruntime 的 `dsho.dll` 是 Win7 补丁版 wheel |
+| `app\runtime\primary-runtime\` | 自带 Node（`dependencies\node\bin\node.exe`）、pnpm 11.28.5、Python（PythonVista 3.12.14）+ 依赖；其中 PyMuPDF 的 `dshmu.dll`、cryptography 的 `dshw7.dll`、onnxruntime 的 `dsho.dll` 是 Win7 补丁版 wheel |
 | `app\runtime\pwsh\` | PowerShell 7.2.24（Win7 自带 2.0 在沙箱里不可用） |
 | `app\factory\` | LinkBots 的出厂插件（`@kadaliao/dsh-bots`、`dsh-screenshot`、`dsh-weknora-library`、`dshmarket` 等）与技能 |
 | `app\officecli\` | officecli 工具（`OFFICECLI_BIN` 指向 `runtime\officecli.exe`） |
-| `WebView2-Fixed-109.0.1518.78.7z` → `%LOCALAPPDATA%\WebView2\109.0.1518.78\` | WebView2 Fixed Version **109.0.1518.78**（`msedgewebview2.exe` 文件版本即此值）；打包时源目录是 `dist\stage\app\WebView2\`，不随 Setup 内嵌、不进 `payload.7z` |
+| `WebView2-Fixed-109.0.1518.78-Setup.exe` → `%LOCALAPPDATA%\WebView2\109.0.1518.78\` | WebView2 Fixed Version **109.0.1518.78**（`msedgewebview2.exe` 文件版本即此值）；独立的 NSIS 安装包（`installer\WebView2-Fixed.nsi`），内嵌 `dist\stage\app\WebView2\` 的运行时文件，不随主 Setup 内嵌、不进 `payload.7z` |
 
 ## 构建
 
@@ -107,7 +109,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1 `
   -DshBotsRef origin/main `
   -DshWin7Out <dsh-win7 仓库的 out 目录（含 win7-runtime-overlay 与 win7-python-wheels）>
 
-# 3) 打安装包 -> dist\LinkBots-win7-Setup.exe + NDP451-...exe + WebView2-Fixed-109.0.1518.78.7z（三个文件放一起发布）+ build-info.json；factory.7z 嵌入 Setup 内
+# 3) 打安装包 -> dist\LinkBots-win7-Setup.exe + NDP451-...exe + WebView2-Fixed-109.0.1518.78-Setup.exe（三个文件放一起发布）+ build-info.json；factory.7z 嵌入 Setup 内
 powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 `
   -NdpExe dist\deps\NDP451-KB2858728-x86-x64-AllOS-ENU.exe
 
@@ -118,16 +120,16 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 - .NET Framework 4.5.1 离线安装器官方地址（Microsoft Download Center id=40779）：
   `https://download.microsoft.com/download/1/6/7/167f0d79-9317-48ae-aedb-17120579f8e2/NDP451-KB2858728-x86-x64-AllOS-ENU.exe`
   （70,087,104 B，SHA-256 `5ded8628ce233a5afa8e0efc19ad34690f05e9bb492f2ed0413508546af890fe`），放 `dist\deps\` 即可。
-- WebView2 Fixed 109 来自 NuGet `WebView2.Runtime.X64` 109.0.1518.78（第三方重打包的微软 Fixed Version 运行时）；`build-installer.ps1` 把它单独打成 `WebView2-Fixed-109.0.1518.78.7z`，不再打进 `payload.7z`。
+- WebView2 Fixed 109 来自 NuGet `WebView2.Runtime.X64` 109.0.1518.78（第三方重打包的微软 Fixed Version 运行时）；`build-installer.ps1` 用 `installer\WebView2-Fixed.nsi` 把它单独打成安装包 `WebView2-Fixed-109.0.1518.78-Setup.exe`（不再以 .7z 分发，也不再打进 `payload.7z`）。官方 Fixed Version 分发是 .cab 且只保留最新两个大版本，109 已从官方下载页下架。
 - 安装器行为测试注意：`verify-runtime.ps1 -AppDir <安装目录>\app` 会自动在 `%LOCALAPPDATA%\WebView2\109.0.1518.78`、`LINKBOTS_WIN7_WEBVIEW2_DIR` 或 `app\WebView2` 中找到 WebView2 运行时；只对 `dist\stage\app` 才用 `app\WebView2`。
 - `scripts\verify-runtime.ps1` 也可单独运行：`-AppDir dist\stage\app -DshWin7Out <dsh-win7 out>`。它还会核对：dsh-bots 的打包 commit 是否等于 `origin/main`（旧了直接失败）、`dsh-bots-build.json`/本地专家模板 sha256、`#141` 文件夹选择框关键代码、`install\factory-manifest.json` 与 factory 树文件数一致、`factory.7z` 存在。
-- **dsh-bots 不再用旧拷贝**：`build-runtime.ps1` 每次先 `git fetch origin main`（网络不通时退回现有 `origin/main` 并在日志里警告），用 `git archive <commit>` 取该提交的包文件（工作区不动），叠加本地未跟踪的专家模板 `lib/templates.mjs`（sha256 记录在 package 内 `dsh-bots-build.json`），再跑 `scripts\patch-dsh-bots-client.mjs`。打包时的 `origin/main` commit sha、版本、模板 sha256 写进 `app\factory\plugins\@kadaliao\dsh-bots\dsh-bots-build.json`（随安装包分发）和 `dist\build-info.json`（含 Setup/NDP/WebView2 包大小与 sha256）。本机 GitHub 直连不稳，`git fetch` 超时会走后备；2026-12-20 打包时 `gh api repos/bobowsh/dsh-bots/commits/main` 核对远端 main = `d7275b2`，与本地 `origin/main` 一致。
+- **dsh-bots 不再用旧拷贝**：`build-runtime.ps1` 每次先 `git fetch origin main`（网络不通时退回现有 `origin/main` 并在日志里警告），用 `git archive <commit>` 取该提交的包文件（工作区不动），叠加本地未跟踪的专家模板 `lib/templates.mjs`（sha256 记录在 package 内 `dsh-bots-build.json`），再跑 `scripts\patch-dsh-bots-client.mjs`。打包时的 `origin/main` commit sha、版本、模板 sha256 写进 `app\factory\plugins\@kadaliao\dsh-bots\dsh-bots-build.json`（随安装包分发）和 `dist\build-info.json`（含 Setup/NDP/WebView2 包大小与 sha256）。本机 GitHub 直连不稳，`git fetch` 失败/超时后改用 GitHub API 兜底：先用 `gh api repos/bobowsh/dsh-bots/commits/main` 取远端 main，与本地 `origin/main` 不同就直接下载该 commit 的 zipball 打包，相同则用本地 `origin/main` 归档并在 `dsh-bots-build.json` 的 `source` 字段写明来源（`github-git-fetch` / `github-api` / `github-api-verified (local origin/main archive)` / `local-origin/main`）；`verify-runtime.ps1` 也优先用 GitHub API 的 main 校验防旧包（无 gh 时回退本地 `origin/main`）。2026-12-20 打包时远端 main = `d7275b2`，与本地 `origin/main` 一致。
 
 ## 测试
 
 - `tests\LinkBots-win7.Tests`：net45 / C# 6 的离线测试执行器（不用测试框架包），覆盖 `DshOutput`、`HostPort`、`ShellPaths`、`DshHost.BuildArguments`、`ProfileBootstrap`、`FactorySeed`、`PageInjection` 内容、`WindowBorder`、`BootPage`、`TaskTimeout`、`AppIcon`。
 - `tests\factory-seed.test.mjs`：用临时目录验证 `scripts\seed-factory.mjs` 的 record（校验/记录 manifest、被篡改会失败）与 merge（老安装覆盖、未改动出厂文件更新、用户改过的插件/技能保留、新增文件、未改动旧文件清理、profile 文件不覆盖）。
-- `tests\inject.test.mjs`：在去掉这些 API 的独立 VM realm 里运行 `inject\polyfill.js`，验证 `Promise.withResolvers`、`AbortSignal.any`、数组/分组/字符串/ArrayBuffer 等 polyfill 行为；用假 DOM 验证 `inject/css-fallback.js`（color-mix/light-dark/var 链/嵌套混合）和 `inject/bots-startup.js`（启动折叠侧栏/点 Bots 入口/用户已操作时不抢）；以及 `desktop-marker.js`。共 43 项。
+- `tests\inject.test.mjs`：在去掉这些 API 的独立 VM realm 里运行 `inject\polyfill.js`，验证 `Promise.withResolvers`、`AbortSignal.any`、数组/分组/字符串/ArrayBuffer 等 polyfill 行为；用假 DOM 验证 `inject/css-fallback.js`（color-mix/light-dark/var 链/嵌套混合）和 `inject/bots-startup.js`（启动折叠侧栏/点 Bots 入口/用户已操作时不抢）；以及 `desktop-marker.js`。共 51 项。
 - `scripts\test.ps1` 一次跑完以上全部并对 `inject\*.js` 做 `node --check`。
 
 ## 已知限制

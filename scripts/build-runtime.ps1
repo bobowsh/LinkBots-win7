@@ -51,8 +51,8 @@ $runtimeDst = Join-Path $OutDir 'runtime\dsh-runtime'
 Copy-Tree $asarDsh $runtimeDst
 Copy-Tree $unpackedDsh $runtimeDst
 
-# 3. the dsh-win7 patched node.exe (Node 24.22.3 with the Win7 patches) + primary runtime (Python, wheels)
-Copy-Item -LiteralPath $nodeExe -Destination (Join-Path $OutDir 'runtime\node.exe') -Force
+# 3. the dsh-win7 primary runtime (Win7-patched node.exe, Python, pnpm, wheels). The shell and
+# officecli use its node.exe directly; there is no second runtime\node.exe copy.
 Copy-Tree (Join-Path $runtimeSrc 'primary-runtime') (Join-Path $OutDir 'runtime\primary-runtime')
 
 # 4. dsh-win7's bundled PowerShell 7 (prepended to PATH on Windows 7 by the shell)
@@ -83,30 +83,89 @@ if ($DshBotsSourceDir -and (Test-Path -LiteralPath $DshBotsSourceDir)) {
   $dbRef = $DshBotsRef
   $dbCommit = ''
   $dbFetched = $false
+  $dbSource = 'local-tree'
   $dbRepoUrl = ''
   $dbSrc = $DshBotsSourceDir
   $dbTmp = ''
   if (Test-Path -LiteralPath (Join-Path $DshBotsSourceDir '.git')) {
     $dbRepoUrl = (& git -C $DshBotsSourceDir remote get-url origin 2>$null | Select-Object -First 1)
+    $dbLocalCommit = (& git -C $DshBotsSourceDir rev-parse --verify $dbRef 2>$null | Select-Object -First 1)
     if ($dbRef -like 'origin/*') {
       $oldPrompt = $env:GIT_TERMINAL_PROMPT
       $env:GIT_TERMINAL_PROMPT = '0'
       $fetchArgs = @('-C', "`"$DshBotsSourceDir`"", '-c', 'http.sslBackend=openssl', '-c', 'http.sslCAInfo=c:/Program Files/Git/mingw64/ssl/certs/ca-bundle.crt', '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=8', 'fetch', 'origin', 'main', '--quiet')
       $fp = Start-Process -FilePath 'git' -ArgumentList $fetchArgs -PassThru -WindowStyle Hidden
-      if (-not $fp.WaitForExit(30000)) { try { $fp.Kill() } catch { }; Write-Host 'warning: git fetch origin main timed out; using the existing origin/main ref' }
-      else { $dbFetched = ($fp.ExitCode -eq 0); if (-not $dbFetched) { Write-Host 'warning: git fetch origin main failed; using the existing origin/main ref' } }
+      if (-not $fp.WaitForExit(30000)) { try { $fp.Kill() } catch { }; Write-Host 'warning: git fetch origin main timed out; trying GitHub API fallback' }
+      else { $dbFetched = ($fp.ExitCode -eq 0); if (-not $dbFetched) { Write-Host 'warning: git fetch origin main failed; trying GitHub API fallback' } }
       $env:GIT_TERMINAL_PROMPT = $oldPrompt
+      if ($dbFetched) { $dbLocalCommit = (& git -C $DshBotsSourceDir rev-parse --verify $dbRef 2>$null | Select-Object -First 1); $dbSource = 'github-git-fetch' }
     }
-    $dbCommit = (& git -C $DshBotsSourceDir rev-parse --verify $dbRef 2>$null | Select-Object -First 1)
-    if (-not $dbCommit -or $dbCommit -notmatch '^[0-9a-f]{40}$') { throw "cannot resolve $dbRef in $DshBotsSourceDir (got '$dbCommit')" }
-    $dbTmp = Join-Path ([System.IO.Path]::GetTempPath()) ('dsh-bots-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $dbTmp -Force | Out-Null
-    $zip = Join-Path $dbTmp 'src.zip'
-    & git -C $DshBotsSourceDir archive --format=zip "--output=$zip" $dbCommit
-    if ($LASTEXITCODE -ne 0) { throw "git archive $dbCommit failed: $LASTEXITCODE" }
-    Expand-Archive -LiteralPath $zip -DestinationPath $dbTmp -Force
-    Remove-Item -LiteralPath $zip -Force
-    $dbSrc = $dbTmp
+    if ($dbFetched -or $dbRef -notlike 'origin/*') {
+      $dbCommit = $dbLocalCommit
+      if (-not $dbCommit -or $dbCommit -notmatch '^[0-9a-f]{40}$') { throw "cannot resolve $dbRef in $DshBotsSourceDir (got '$dbCommit')" }
+      $dbTmp = Join-Path ([System.IO.Path]::GetTempPath()) ('dsh-bots-' + [guid]::NewGuid().ToString('N'))
+      New-Item -ItemType Directory -Path $dbTmp -Force | Out-Null
+      $zip = Join-Path $dbTmp 'src.zip'
+      & git -C $DshBotsSourceDir archive --format=zip "--output=$zip" $dbCommit
+      if ($LASTEXITCODE -ne 0) { throw "git archive $dbCommit failed: $LASTEXITCODE" }
+      Expand-Archive -LiteralPath $zip -DestinationPath $dbTmp -Force
+      Remove-Item -LiteralPath $zip -Force
+      $dbSrc = $dbTmp
+    } else {
+      # git fetch failed (GitHub HTTPS often times out here): ask GitHub API for main and download
+      # its zipball when it moved; only fall back to the local origin/main ref when gh is unavailable.
+      $slug = ''
+      if ($dbRepoUrl -match 'github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?$') { $slug = "$($Matches[1])/$($Matches[2])" }
+      $ghCmd = Get-Command gh -ErrorAction SilentlyContinue
+      $remoteMain = ''
+      if ($slug -and $ghCmd) {
+        try {
+          $apiJson = (& gh api "repos/$slug/commits/main" 2>$null | Out-String)
+          if ($LASTEXITCODE -eq 0 -and $apiJson) {
+            $apiObj = $apiJson | ConvertFrom-Json
+            if ($apiObj.sha -match '^[0-9a-f]{40}$') { $remoteMain = $apiObj.sha }
+          }
+        } catch { }
+      }
+      if ($remoteMain -and $remoteMain -ne $dbLocalCommit) {
+        Write-Host "dsh-bots: git fetch blocked; downloading $remoteMain ($slug) from GitHub API"
+        $dbTmp = Join-Path ([System.IO.Path]::GetTempPath()) ('dsh-bots-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $dbTmp -Force | Out-Null
+        $zip = Join-Path $dbTmp 'src.zip'
+        $errFile = Join-Path $dbTmp 'gh-error.txt'
+        $gp = Start-Process -FilePath 'gh' -ArgumentList @('api', "repos/$slug/zipball/$remoteMain") -RedirectStandardOutput $zip -RedirectStandardError $errFile -Wait -PassThru -NoNewWindow
+        if ($gp.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $zip) -or (Get-Item -LiteralPath $zip).Length -lt 1000) {
+          $msg = ''
+          if (Test-Path -LiteralPath $errFile) { $msg = (Get-Content -LiteralPath $errFile -Raw) }
+          throw "dsh-bots: GitHub API download of $remoteMain failed (exit $($gp.ExitCode)): $msg"
+        }
+        $xdir = Join-Path $dbTmp 'x'
+        Expand-Archive -LiteralPath $zip -DestinationPath $xdir -Force
+        $top = Get-ChildItem -LiteralPath $xdir -Directory | Select-Object -First 1
+        if (-not $top) { throw 'dsh-bots: GitHub zipball had no top-level folder' }
+        $dbSrc = $top.FullName
+        $dbCommit = $remoteMain
+        $dbFetched = $true
+        $dbSource = 'github-api'
+      } else {
+        if ($remoteMain -and $remoteMain -eq $dbLocalCommit) {
+          $dbSource = 'github-api-verified (local origin/main archive)'
+        } else {
+          Write-Host 'warning: git fetch origin main failed and GitHub API check unavailable; using the existing origin/main ref'
+          $dbSource = 'local-origin/main'
+        }
+        $dbCommit = $dbLocalCommit
+        if (-not $dbCommit -or $dbCommit -notmatch '^[0-9a-f]{40}$') { throw "cannot resolve $dbRef in $DshBotsSourceDir (got '$dbCommit')" }
+        $dbTmp = Join-Path ([System.IO.Path]::GetTempPath()) ('dsh-bots-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $dbTmp -Force | Out-Null
+        $zip = Join-Path $dbTmp 'src.zip'
+        & git -C $DshBotsSourceDir archive --format=zip "--output=$zip" $dbCommit
+        if ($LASTEXITCODE -ne 0) { throw "git archive $dbCommit failed: $LASTEXITCODE" }
+        Expand-Archive -LiteralPath $zip -DestinationPath $dbTmp -Force
+        Remove-Item -LiteralPath $zip -Force
+        $dbSrc = $dbTmp
+      }
+    }
   }
   $db = Start-Process -FilePath 'robocopy' -ArgumentList @("`"$dbSrc`"", "`"$dbDst`"", '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1', '/XD', '.git', 'test', 'tmp', 'acl-recovery-out', 'node_modules', '.worktrees', '.github', 'docs', 'mobile', 'relay', 'scripts', '/XF', '*.log', '*.7z', '*.7z.001', '*.7z.002', 'API.md', '.gitignore') -Wait -PassThru -NoNewWindow
   if ($db.ExitCode -ge 8) { throw "robocopy failed ($($db.ExitCode)): dsh-bots" }
@@ -124,6 +183,7 @@ if ($DshBotsSourceDir -and (Test-Path -LiteralPath $DshBotsSourceDir)) {
     ref = $dbRef
     commit = $(if ($dbCommit) { $dbCommit } else { 'unknown' })
     fetched = $dbFetched
+    source = $dbSource
     version = $pkg.version
     localTemplates = 'lib/templates.mjs'
     localTemplatesSha256 = $tplSha
@@ -131,17 +191,17 @@ if ($DshBotsSourceDir -and (Test-Path -LiteralPath $DshBotsSourceDir)) {
     packagedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
   }
   $bInfo | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dbDst 'dsh-bots-build.json') -Encoding UTF8
-  Write-Host "dsh-bots: $dbRef $dbCommit (version $($pkg.version), fetched=$dbFetched, templates sha256 $($tplSha.Substring(0,12))...)"
+  Write-Host "dsh-bots: $dbRef $dbCommit (version $($pkg.version), fetched=$dbFetched, source=$dbSource, templates sha256 $($tplSha.Substring(0,12))...)"
 }
 # dsh-bots 0.27.3 colours its UI with CSS color-mix() (Chromium 111+); WebView2 Fixed 109 drops
 # those declarations (transparent avatars, missing tints), so patch the bundled client bundle.
 $dshBotsDir = Join-Path $OutDir 'factory\plugins\@kadaliao\dsh-bots'
-$stageNode = Join-Path $OutDir 'runtime\node.exe'
+$stageNode = Join-Path $OutDir 'runtime\primary-runtime\dependencies\node\bin\node.exe'
 if ((Test-Path -LiteralPath $dshBotsDir) -and (Test-Path -LiteralPath $stageNode)) {
   & $stageNode (Join-Path $root 'scripts\patch-dsh-bots-client.mjs') $dshBotsDir
   if ($LASTEXITCODE -ne 0) { throw "patch-dsh-bots-client failed: $LASTEXITCODE" }
 }
-$cmd = "@echo off`r`n`"%~dp0..\..\runtime\node.exe`" `"%~dp0officecli.js`" %*`r`n"
+$cmd = "@echo off`r`n`"%~dp0..\..\runtime\primary-runtime\dependencies\node\bin\node.exe`" `"%~dp0officecli.js`" %*`r`n"
 Set-Content -Path (Join-Path $OutDir 'officecli\bin\officecli.cmd') -Value $cmd -Encoding ASCII
 
 # No debug symbols in the shipped tree.
@@ -155,7 +215,7 @@ if (-not $SevenZip) {
 }
 if (-not $SevenZip -or -not (Test-Path -LiteralPath $SevenZip)) { throw '7za.exe not found for the factory package (pass -SevenZip).' }
 $factoryPkg = Join-Path (Split-Path -Parent $OutDir) 'factory.7z'
-$stageNodeForFactory = Join-Path $OutDir 'runtime\node.exe'
+$stageNodeForFactory = Join-Path $OutDir 'runtime\primary-runtime\dependencies\node\bin\node.exe'
 & $stageNodeForFactory (Join-Path $root 'scripts\build-factory-package.mjs') $OutDir $factoryPkg $SevenZip
 if ($LASTEXITCODE -ne 0) { throw "build-factory-package failed: $LASTEXITCODE" }
 

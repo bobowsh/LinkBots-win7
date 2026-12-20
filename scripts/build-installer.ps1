@@ -11,10 +11,10 @@
 #   ../../assets/LinkBots.ico
 #
 # Output (dist\): LinkBots-win7-Setup.exe + NDP451-KB2858728-x86-x64-AllOS-ENU.exe (standalone .NET
-# 4.5.1 offline installer) + WebView2-Fixed-109.0.1518.78.7z (standalone WebView2 runtime archive).
+# 4.5.1 offline installer) + WebView2-Fixed-109.0.1518.78-Setup.exe (standalone WebView2 installer).
 # The Setup no longer embeds either prerequisite: it runs the .NET installer from beside itself only
-# when NDP\v4\Full Release < 378389, and extracts the WebView2 archive into
-# %LOCALAPPDATA%\WebView2\109.0.1518.78 only when that folder is missing. Per-user install, default
+# when NDP\v4\Full Release < 378389, and runs the WebView2 installer (silently, into
+# %LOCALAPPDATA%\WebView2\109.0.1518.78) only when that folder is missing. Per-user install, default
 # %LOCALAPPDATA%\LinkBots-win7; app\ + data\; /S silent install and /S silent uninstall.
 param(
   [string]$AppDir = '',
@@ -67,7 +67,7 @@ Write-Host "makensis: $Makensis"
 # into data\ during install; startup no longer copies factory content.
 $stagePath = Split-Path -Parent $AppDir
 $factoryPkg = Join-Path $stagePath 'factory.7z'
-$factoryNode = Join-Path $AppDir 'runtime\node.exe'
+$factoryNode = Join-Path $AppDir 'runtime\primary-runtime\dependencies\node\bin\node.exe'
 & $factoryNode (Join-Path $PSScriptRoot 'build-factory-package.mjs') $AppDir $factoryPkg $SevenZip
 if ($LASTEXITCODE -ne 0) { throw "build-factory-package failed: $LASTEXITCODE" }
 
@@ -84,20 +84,34 @@ $payload = Join-Path $stage 'payload.7z'
 if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Force }
 Write-Host 'packing payload.7z (without app\WebView2) ...'
 # Pack the app\ folder itself (archive root = app\...), so the installer's
-# `7za x payload.7z -o"$INSTDIR"` yields $INSTDIR\app\LinkBots-win7.exe. WebView2 is a standalone
-# package extracted to %LOCALAPPDATA%\WebView2\<version> by the installer.
+# `7za x payload.7z -o"$INSTDIR"` yields $INSTDIR\app\LinkBots-win7.exe. WebView2 ships as a
+# standalone installer exe. There is a single node.exe, under app\runtime\primary-runtime\dependencies.
 $pack = Start-Process -FilePath $SevenZip -ArgumentList @('a', '-t7z', '-mx=5', "`"$payload`"", 'app', '-xr!WebView2', '-bsp0', '-bso0') -WorkingDirectory $stage -Wait -PassThru -NoNewWindow
 if ($pack.ExitCode -ne 0) { throw "7za payload failed: $($pack.ExitCode)" }
 Copy-Item -LiteralPath $SevenZip -Destination (Join-Path $stage '7za.exe') -Force
 
-# Standalone WebView2 Fixed Version 109 runtime package (archive root = the runtime files).
+# Standalone WebView2 Fixed Version 109 installer exe (NSIS, embeds the fixed-version runtime files).
 $wvSrc = Join-Path $AppDir 'WebView2'
-$wvPkg = Join-Path $outDir 'WebView2-Fixed-109.0.1518.78.7z'
+$wvPkg = Join-Path $outDir 'WebView2-Fixed-109.0.1518.78-Setup.exe'
+$wvOld7z = Join-Path $outDir 'WebView2-Fixed-109.0.1518.78.7z'
 if (-not (Test-Path -LiteralPath (Join-Path $wvSrc 'msedgewebview2.exe'))) { throw "missing WebView2 runtime: $wvSrc" }
-if (Test-Path -LiteralPath $wvPkg) { Remove-Item -LiteralPath $wvPkg -Force }
-Write-Host 'packing WebView2-Fixed-109.0.1518.78.7z ...'
-$wvPack = Start-Process -FilePath $SevenZip -ArgumentList @('a', '-t7z', '-mx=5', "`"$wvPkg`"", '*', '-bsp0', '-bso0') -WorkingDirectory $wvSrc -Wait -PassThru -NoNewWindow
-if ($wvPack.ExitCode -ne 0) { throw "7za WebView2 package failed: $($wvPack.ExitCode)" }
+if (Test-Path -LiteralPath $wvOld7z) { Remove-Item -LiteralPath $wvOld7z -Force }
+# The WebView2 NSIS package embeds 465 MB of runtime files and takes ~4.5 min to LZMA-compress;
+# reuse an existing exe when it is newer than the script and the staged msedgewebview2.exe.
+$wvNeedBuild = $true
+if (Test-Path -LiteralPath $wvPkg) {
+  $wvBuilt = (Get-Item -LiteralPath $wvPkg).LastWriteTimeUtc
+  $wvSources = @((Join-Path $root 'installer\WebView2-Fixed.nsi'), (Join-Path $wvSrc 'msedgewebview2.exe'), (Join-Path $wvSrc '109.0.1518.78.manifest'))
+  $wvStale = $false
+  foreach ($s in $wvSources) { if ((Test-Path -LiteralPath $s) -and ((Get-Item -LiteralPath $s).LastWriteTimeUtc -gt $wvBuilt)) { $wvStale = $true } }
+  if (-not $wvStale) { $wvNeedBuild = $false; Write-Host 'reusing up-to-date WebView2-Fixed-109.0.1518.78-Setup.exe' }
+}
+if ($wvNeedBuild) {
+  if (Test-Path -LiteralPath $wvPkg) { Remove-Item -LiteralPath $wvPkg -Force }
+  Write-Host 'building WebView2-Fixed-109.0.1518.78-Setup.exe ...'
+  & $Makensis "/DWV_DIR=$wvSrc" "/DOUT_FILE=$wvPkg" "/DICON_FILE=$IconFile" (Join-Path $root 'installer\WebView2-Fixed.nsi')
+  if ($LASTEXITCODE -ne 0) { throw "makensis (WebView2 installer) failed: $LASTEXITCODE" }
+}
 
 # Standalone .NET Framework 4.5.1 offline installer beside the Setup exe.
 $ndpOut = Join-Path $outDir 'NDP451-KB2858728-x86-x64-AllOS-ENU.exe'

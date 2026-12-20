@@ -1,7 +1,7 @@
 ﻿; LinkBots-win7 NSIS installer.
 ;
 ; Installs the WinForms shell (net45) + the DSH 0.3.0-rc.3 runtime patched by dsh-win7
-; (Win7-patched node.exe, win7-runtime-overlay, primary-runtime, pwsh) + WebView2 Fixed Version
+; (Win7-patched node.exe under primary-runtime, win7-runtime-overlay, Python, pwsh) + WebView2 Fixed Version
 ; 109.0.1518.78 + the LinkBots factory payload. Layout: install root <root>, with
 ;   <root>\app  - LinkBots-win7.exe and its files (runtime\, WebView2\, factory\, officecli\, boot\)
 ;   <root>\data - the DSH home (the shell's default DSH_HOME)
@@ -35,11 +35,11 @@ Unicode true
   !define ICON_FILE "${__FILEDIR__}\..\assets\LinkBots.ico"
 !endif
 ; Separate packages shipped BESIDE the Setup exe (not embedded in it): the .NET Framework 4.5
-; offline installer and the WebView2 Fixed Version 109 runtime archive. The installer only runs /
-; extracts them when the target machine does not have them yet.
+; offline installer and the WebView2 Fixed Version 109 installer .exe. The installer only runs
+; them when the target machine does not have them yet.
 !define NDP_NAME "NDP451-KB2858728-x86-x64-AllOS-ENU.exe"
 !define WEBVIEW2_VERSION "109.0.1518.78"
-!define WEBVIEW2_PACKAGE "WebView2-Fixed-${WEBVIEW2_VERSION}.7z"
+!define WEBVIEW2_PACKAGE "WebView2-Fixed-${WEBVIEW2_VERSION}-Setup.exe"
 !define WEBVIEW2_SHARED "$LOCALAPPDATA\WebView2\${WEBVIEW2_VERSION}"
 
 !define APP_NAME "LinkBots-win7"
@@ -144,14 +144,13 @@ Section "LinkBots-win7" SecInstall
       Abort
     ${EndIf}
     DetailPrint "正在安装 WebView2 运行时 ${WEBVIEW2_VERSION}…"
-    CreateDirectory "${WEBVIEW2_SHARED}"
-    nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x "$EXEDIR\${WEBVIEW2_PACKAGE}" -o"${WEBVIEW2_SHARED}" -y -bso0 -bsp0'
+    nsExec::ExecToLog '"$EXEDIR\${WEBVIEW2_PACKAGE}" /S /D=${WEBVIEW2_SHARED}'
     Pop $2
     ${If} $2 != 0
       ${If} ${Silent}
         SetErrorLevel 4
       ${Else}
-        MessageBox MB_ICONSTOP|MB_OK "解压 WebView2 运行时失败（7z 退出码 $2）。请检查磁盘空间后重试。"
+        MessageBox MB_ICONSTOP|MB_OK "运行 WebView2 运行时安装包失败（退出码 $2）。请检查磁盘空间后重试。"
       ${EndIf}
       Abort
     ${EndIf}
@@ -192,6 +191,9 @@ Section "LinkBots-win7" SecInstall
     Abort
   ${EndIf}
 
+  ; Older installs kept a second copy at runtime\node.exe; the shell now uses primary-runtime's node.
+  Delete "$INSTDIR\app\runtime\node.exe"
+
   ; ---- factory payload (plugins / skills / profile template) into data\ during install ----
   ; factory.7z's archive root is the data\ layout (profiles\linkbot\node_modules, skills, profile
   ; files). Fresh install: extract straight into data\ and record the SHA-256 manifest. Upgrade:
@@ -218,7 +220,7 @@ Section "LinkBots-win7" SecInstall
       ${EndIf}
       Abort
     ${EndIf}
-    nsExec::ExecToLog '"$INSTDIR\app\runtime\node.exe" "$INSTDIR\app\install\seed-factory.mjs" record "$INSTDIR\app" "$INSTDIR\data"'
+    nsExec::ExecToLog '"$INSTDIR\app\runtime\primary-runtime\dependencies\node\bin\node.exe" "$INSTDIR\app\install\seed-factory.mjs" record "$INSTDIR\app" "$INSTDIR\data"'
     Pop $4
     ${If} $4 != 0
       ${If} ${Silent}
@@ -240,7 +242,7 @@ Section "LinkBots-win7" SecInstall
       ${EndIf}
       Abort
     ${EndIf}
-    nsExec::ExecToLog '"$INSTDIR\app\runtime\node.exe" "$INSTDIR\app\install\seed-factory.mjs" merge "$INSTDIR\app" "$INSTDIR\data" "$PLUGINSDIR\factory-new"'
+    nsExec::ExecToLog '"$INSTDIR\app\runtime\primary-runtime\dependencies\node\bin\node.exe" "$INSTDIR\app\install\seed-factory.mjs" merge "$INSTDIR\app" "$INSTDIR\data" "$PLUGINSDIR\factory-new"'
     Pop $4
     ${If} $4 != 0
       ${If} ${Silent}

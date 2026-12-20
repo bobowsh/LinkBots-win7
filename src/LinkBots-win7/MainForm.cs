@@ -153,12 +153,12 @@ namespace LinkBotsWin7
                     throw new InvalidOperationException(
                         "找不到 DSH 运行时：把 dsh-runtime 放到程序目录的 runtime\\dsh-runtime 下，或设置 LINKBOTS_WIN7_RUNTIME_DIR。");
 
-                var bundledNode = Path.Combine(appDir, "runtime", "node.exe");
+                var bundledNode = Path.Combine(appDir, "runtime", "primary-runtime", "dependencies", "node", "bin", "node.exe");
                 var nodeExe = File.Exists(bundledNode) ? bundledNode : env("LINKBOTS_WIN7_NODE");
                 if (string.IsNullOrWhiteSpace(nodeExe) || !File.Exists(nodeExe))
                     nodeExe = ShellPaths.FindNodeExe(appDir, Environment.GetEnvironmentVariable("PATH"));
                 if (nodeExe == null)
-                    throw new InvalidOperationException("找不到 node.exe：把 node.exe 放到 runtime\\ 下，或设置 LINKBOTS_WIN7_NODE。");
+                    throw new InvalidOperationException("找不到 node.exe：把 node.exe 放到 runtime\\primary-runtime\\dependencies\\node\\bin\\ 下，或设置 LINKBOTS_WIN7_NODE。");
 
                 Directory.CreateDirectory(dshHome);
                 Directory.CreateDirectory(workspace);
