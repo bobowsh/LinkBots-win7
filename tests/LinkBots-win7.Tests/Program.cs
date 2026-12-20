@@ -255,6 +255,36 @@ namespace LinkBotsWin7.Tests
             Check(ShellPaths.ProfileName == "linkbot", "ProfileName is linkbot");
             Check(ShellPaths.FixedWebView2Version == "109.0.1518.78", "FixedWebView2Version is 109.0.1518.78");
 
+            // ---- WebView2Selection: system Evergreen only off Win7 and only when strictly newer ----
+            Check(WebView2Selection.ParseVersion("158.0.4370.61") != null, "ParseVersion reads a WebView2 version");
+            Check(WebView2Selection.ParseVersion("109.0.1518.78") != null, "ParseVersion reads the bundled version");
+            Check(WebView2Selection.ParseVersion("not-a-version") == null, "ParseVersion rejects junk");
+            Check(WebView2Selection.ParseVersion("  ") == null, "ParseVersion rejects blank");
+            Check(WebView2Selection.ParseVersion(null) == null, "ParseVersion tolerates null");
+            Check(WebView2Selection.Compare("158.0.4370.61", "109.0.1518.78") > 0, "Compare sees 158 newer than 109");
+            Check(WebView2Selection.Compare("109.0.1518.78", "109.0.1518.78") == 0, "Compare sees equal versions");
+            Check(WebView2Selection.Compare("109.0.1518.77", "109.0.1518.78") < 0, "Compare sees an older patch");
+            Check(WebView2Selection.Compare(null, "109.0.1518.78") < 0, "Compare sorts a missing version below the bundled one");
+            Check(WebView2Selection.Compare("junk", "junk") == 0, "Compare treats two junk versions as equal");
+            Check(WebView2Selection.Choose(false, "158.0.4370.61", null) == WebView2Mode.Evergreen,
+                "Choose uses Evergreen for a newer system WebView2");
+            Check(WebView2Selection.Choose(true, "158.0.4370.61", null) == WebView2Mode.Fixed109,
+                "Choose keeps Win7 on Fixed 109 even if a system version is reported");
+            Check(WebView2Selection.Choose(false, "109.0.1518.78", null) == WebView2Mode.Fixed109,
+                "Choose stays Fixed when the system version equals the bundled one");
+            Check(WebView2Selection.Choose(false, "108.0.1000.0", null) == WebView2Mode.Fixed109,
+                "Choose stays Fixed when the system version is older");
+            Check(WebView2Selection.Choose(false, null, null) == WebView2Mode.Fixed109,
+                "Choose stays Fixed when no system WebView2 is detected");
+            Check(WebView2Selection.Choose(false, "junk", null) == WebView2Mode.Fixed109,
+                "Choose stays Fixed when the system version is unparseable");
+            Check(WebView2Selection.Choose(false, "158.0.4370.61", "1") == WebView2Mode.Fixed109,
+                "Choose honours the force-fixed override");
+            Check(WebView2Selection.Choose(false, "158.0.4370.61", "TRUE") == WebView2Mode.Fixed109,
+                "Choose honours a case-insensitive force-fixed override");
+            Check(!WebView2Selection.IsForceFixed("0") && !WebView2Selection.IsForceFixed(null)
+                && !WebView2Selection.IsForceFixed(""), "IsForceFixed ignores other values");
+
             // ---- PageInjection: polyfills for Chromium 109 + desktop/frame/boot scripts ----
             var init = PageInjection.InitScript;
             Check(init.Contains("Promise.withResolvers"), "InitScript defines Promise.withResolvers");

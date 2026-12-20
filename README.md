@@ -1,11 +1,11 @@
 # LinkBots-win7
 
-LinkBots 的 Windows 7 轻量桌面壳：一个 .NET Framework 4.5 的 WinForms 程序（C# 6 / VS2015 语法），用随安装包分发的 **WebView2 Fixed Version 109.0.1518.78** 显示 DSH 自带的 Web 界面，运行时内置 **dsh-win7 的 DSH 0.3.0-rc.3 Win7 补丁版内核**（不再需要 Electron）。
+LinkBots 的 Windows 7 轻量桌面壳：一个 .NET Framework 4.5 的 WinForms 程序（C# 6 / VS2015 语法），用 WebView2 显示 DSH 自带的 Web 界面，运行时内置 **dsh-win7 的 DSH 0.3.0-rc.3 Win7 补丁版内核**（不再需要 Electron）。浏览器内核：Windows 7 上始终用随包分发的 **WebView2 Fixed Version 109.0.1518.78**；Windows 10/11 上若系统装有更高版本的 WebView2（Evergreen）则优先用它，安装时也会跳过 444 MB 的 Fixed 包。
 
 - 调研报告（方案取舍、Chromium 109 在 Win7 上的兼容性实测）：[docs/win7-lightweight-shell-research.md](docs/win7-lightweight-shell-research.md)
 - 适配的 DSH：`@deepseek-ai/dsh` **0.3.0-rc.3**，来自 dsh-win7 的 `dsh-v0.3.0-rc.3-win7.1` 安装包
 - 目标框架：**.NET Framework 4.5（net45）**，源码保持 **C# 6**（Visual Studio 2015 可编译）
-- 浏览器内核：**WebView2 Fixed Version 109.0.1518.78**（随安装包，安装到 `%LOCALAPPDATA%\WebView2\109.0.1518.78`，不依赖系统的 WebView2 Evergreen）
+- 浏览器内核：**Win7 固定用 WebView2 Fixed Version 109.0.1518.78**（随安装包，安装到 `%LOCALAPPDATA%\WebView2\109.0.1518.78`）；Win10/11 上系统 WebView2 高于 109 时改用 Evergreen（详见「Win7 / Win10 / Win11 与单一版本」）
 
 ## 系统要求与前置条件
 
@@ -21,7 +21,10 @@ LinkBots 的 Windows 7 轻量桌面壳：一个 .NET Framework 4.5 的 WinForms 
   3. `VC++ 2015–2022 x64 运行库 14.44.35211`（`vc_redist.x64.exe`）：带 UCRT（KB2999226）；不要用只支持 Win10/11 的新版 `vc14` 链接。
   4. 可选 `KB2670838`（平台更新）：真机 GPU 加速需要（虚拟机里没有作用）。
 - 磁盘空间：程序约 1.18 GB（解压后，不含 WebView2）+ 共享 WebView2 运行时 443.6 MB；首次启动会在安装根目录下建 `data\`（DSH home）。
-- **不需要**单独安装 WebView2 Runtime：固定版 109.0.1518.78 由主安装包静默调用独立的 WebView2 安装包装到 **`%LOCALAPPDATA%\WebView2\109.0.1518.78\`**（每用户共享、按版本号分目录，只装一次；以后重装/升级检测到该目录完整就跳过，卸载也不删它，可手动删掉释放 444 MB）。壳按 `LINKBOTS_WIN7_WEBVIEW2_DIR` → `%LOCALAPPDATA%\WebView2\109.0.1518.78` → 程序目录 `WebView2\`（便携/开发回退）的顺序查找，通过 `CoreWebView2Environment.CreateAsync(browserExecutableFolder, …)` 显式加载；用户数据（缓存/Cookie/GPU 缓存）在 `%APPDATA%\LinkBots-win7\WebView2\`。
+- **不需要**单独安装 WebView2 Runtime：
+  - 安装器读注册表 `HKLM/HKCU\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}\pv`；`pv >= 109.0.1518.78` 或 `%LOCALAPPDATA%\WebView2\109.0.1518.78` 已完整时跳过 444 MB 的安装，固定版安装包始终留在发布目录里作为 Win7/回退用。
+  - 缺失时由主安装包静默调用独立的 WebView2 安装包装到 **`%LOCALAPPDATA%\WebView2\109.0.1518.78\`**（每用户共享、按版本号分目录，只装一次；以后重装/升级检测到就跳过，卸载也不删它，可手动删掉释放 444 MB）。`LINKBOTS_WIN7_INSTALL_FORCE_FIXED=1` 可强制安装随包 Fixed 版而不看注册表。
+  - 启动时壳用 SDK 检测系统 WebView2 版本：仅当系统版本严格高于 109、且不是预 Win8 系统、且未设强制固定时，用 Evergreen `CoreWebView2Environment.CreateAsync(null, userDataFolder, options)`；否则显式加载 Fixed 109 目录（`LINKBOTS_WIN7_WEBVIEW2_DIR` → `%LOCALAPPDATA%\WebView2\109.0.1518.78` → 程序目录 `WebView2\`）。Evergreen 初始化失败会自动回退 Fixed 109。用户数据（缓存/Cookie/GPU 缓存）在 `%APPDATA%\LinkBots-win7\WebView2\`；每次加载哪个内核写入 `%APPDATA%\LinkBots-win7\logs\webview2.log`。
 
 ## 安装 / 卸载
 
@@ -38,7 +41,7 @@ LinkBots-win7-Setup.exe /S /D=C:\Programs\LinkBots-win7
 
 - **前置检测（缺什么才装什么，两个安装包不再嵌进 Setup）**：
   - .NET：读 `NDP\v4\Full` 的 `Release`，`>= 378389`（4.5+，Win10/11 自带 4.8）直接跳过；缺失时运行**同目录**的 `NDP451-KB2858728-x86-x64-AllOS-ENU.exe /q /norestart`（需要管理员权限）。
-  - WebView2：检查 `%LOCALAPPDATA%\WebView2\109.0.1518.78\msedgewebview2.exe` 与 `109.0.1518.78.manifest`；齐全就跳过，缺失时静默运行**同目录**的 `WebView2-Fixed-109.0.1518.78-Setup.exe /S /D=<该目录>`（这个安装包单独运行也支持 `/S` 和 `/D=<目录>`，检测到运行时完整就跳过；目标路径含空格也已实测）。
+  - WebView2：先读 `EdgeUpdate\Clients\{F3017226-…}\pv`，版本不低于 109.0.1518.78 就跳过安装（Win10/11 常见）；否则检查 `%LOCALAPPDATA%\WebView2\109.0.1518.78\msedgewebview2.exe` 与 `109.0.1518.78.manifest`，齐全也跳过；两者都不满足时静默运行**同目录**的 `WebView2-Fixed-109.0.1518.78-Setup.exe /S /D=<该目录>`（这个安装包单独运行也支持 `/S` 和 `/D=<目录>`，检测到运行时完整就跳过；目标路径含空格也已实测）。`LINKBOTS_WIN7_INSTALL_FORCE_FIXED=1` 可忽略 pv、强制走随包 Fixed 109（Win7 回退路径）。
   - 出厂内容：`factory.7z`（嵌入在 Setup 内）在安装步骤里解压到 `data\`——全新安装直接解到 `data` 并校验/记录 manifest（`seed-factory.mjs record`）；升级则解到临时目录后按 manifest 合并（`seed-factory.mjs merge`，规则见「壳做了什么」）。
   - 缺少同目录的前置文件时：静默返回错误码（.NET 缺文件 3、WebView2 缺文件或解压失败 4、出厂内容解压/校验失败 5），交互模式弹提示后中止。
   - 缺 `.NET` 且安装器返回需要重启（3010/1641）时：静默返回 3010，交互模式提示重启。
@@ -127,9 +130,10 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 
 ## 测试
 
-- `tests\LinkBots-win7.Tests`：net45 / C# 6 的离线测试执行器（不用测试框架包），覆盖 `DshOutput`、`HostPort`、`ShellPaths`、`DshHost.BuildArguments`、`ProfileBootstrap`、`FactorySeed`、`PageInjection` 内容、`WindowBorder`、`BootPage`、`TaskTimeout`、`AppIcon`。
+- `tests\LinkBots-win7.Tests`：net45 / C# 6 的离线测试执行器（不用测试框架包），覆盖 `DshOutput`、`HostPort`、`ShellPaths`、`DshHost.BuildArguments`、`ProfileBootstrap`、`FactorySeed`、`PageInjection` 内容、`WindowBorder`、`BootPage`、`TaskTimeout`、`AppIcon`，以及 `WebView2Selection` 的版本比较、Win7 强制 Fixed 109、强制开关与 Evergreen 选择。
 - `tests\factory-seed.test.mjs`：用临时目录验证 `scripts\seed-factory.mjs` 的 record（校验/记录 manifest、被篡改会失败）与 merge（老安装覆盖、未改动出厂文件更新、用户改过的插件/技能保留、新增文件、未改动旧文件清理、profile 文件不覆盖）。
 - `tests\inject.test.mjs`：在去掉这些 API 的独立 VM realm 里运行 `inject\polyfill.js`，验证 `Promise.withResolvers`、`AbortSignal.any`、数组/分组/字符串/ArrayBuffer 等 polyfill 行为；用假 DOM 验证 `inject/css-fallback.js`（color-mix/light-dark/var 链/嵌套混合）和 `inject/bots-startup.js`（启动折叠侧栏/点 Bots 入口/用户已操作时不抢）；以及 `desktop-marker.js`。共 51 项。
+- `tests\webview2-install.test.mjs`：静态核对安装器的 pv 检测/版本比较/强制固定/非法 pv 防护，并用参考实现覆盖「Win7 无 pv → 装随包 109、系统 158 → 跳过、低版本 → 装、强制固定 → 装」等分支。
 - `scripts\test.ps1` 一次跑完以上全部并对 `inject\*.js` 做 `node --check`。
 
 ## 已知限制
@@ -145,7 +149,7 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 
 - **一套代码、一个安装包同时覆盖 Win7 SP1 x64 / Win10 / Win11**：
   - 壳目标框架是 .NET Framework 4.5，.NET Framework 4.x 向后兼容；Win10/Win11 自带 4.8（`Release` 远大于 4.5 的 `378389`），安装器检测到 4.5+ 会**跳过 .NET 前置安装**，不需要再装 4.5/4.5.1。
-  - 浏览器内核是随安装包的 WebView2 Fixed Version 109.0.1518.78，安装器按版本解压到 `%LOCALAPPDATA%\WebView2\109.0.1518.78`（只装一次，重装/升级检测到就跳过），壳用 `CoreWebView2Environment.CreateAsync(browserExecutableFolder, ...)` 显式加载；它不依赖系统的 WebView2 Evergreen，在 Win10/Win11 上同样能作为固定内核加载（在 Windows 11 22631 上已实测）。
+  - 浏览器内核分两种：**Win7 SP1 x64 上始终用随包 WebView2 Fixed Version 109.0.1518.78**（微软在 Win7 上最高只到 109，没有 Evergreen），安装器按版本装到 `%LOCALAPPDATA%\WebView2\109.0.1518.78`（只装一次，重装/升级检测到就跳过），壳用 `CoreWebView2Environment.CreateAsync(browserExecutableFolder, ...)` 显式加载；**Win10/Win11 上系统 WebView2 严格高于 109 时改用 Evergreen**（`CreateAsync(null, ...)`），安装器检测注册表 pv 后跳过 444 MB 的 Fixed 安装，但随包安装包仍保留供回退。壳在预 Win8 系统、版本不更高、Evergreen 初始化失败或设了 `LINKBOTS_WIN7_WEBVIEW2_FORCE_FIXED=1` 时一律回退 Fixed 109，绝不因 Evergreen 缺失而启动失败。
   - DSH 0.3.0-rc.3 的 Win7 补丁运行时（Win7 版 node.exe、兼容层 DLL、winpty、补丁 Python wheel、pwsh 7.2.24）在 Win10/Win11 上照常运行（补丁只扩展 Win7 上缺的 API，不替换新系统已有的系统 DLL）。
 - **验证范围**：Windows 11 22631 真机已用本安装包装到 `D:\LinkBots-win7` 并实测界面/插件（见 `docs/evidence/installed/`）；Windows 10 真机未单独验证（按用户决定以 Win11 实测为准，Win10 与 Win11 同属 .NET 4.8 + WebView2 的受支持平台）；**Windows 7 SP1 x64 虚机验证尚未完成**：Win7 SP1 镜像从可达的 IPFS 网关（ipfs.forma.art）下载到 2,043.9 MB / 3,262.2 MB 时被网关限速中断、断点续传拿不到后续数据，因此「.NET 4.5 前置缺失时静默安装、壳在 Win7 上启动」这一项还**没有**实机/虚机证据，待拿到完整镜像后补做；不要把它当作已验证。
 - **建议取代 LinkBotsCs**：用 `LinkBots-win7` 作为唯一维护版本，不再分别维护 LinkBotsCs（net8.0-windows，Win10+）与 LinkBots-win7（net45，Win7+）两套壳。迁移影响：
