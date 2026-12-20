@@ -9,7 +9,7 @@
 | C# 单测（net45 / C# 6） | `powershell -ExecutionPolicy Bypass -File scripts\test.ps1` | 131 passed, 0 failed |
 | 注入脚本 Node 测试 | 同上（`tests\inject.test.mjs`） | 51 passed, 0 failed；`node --check` 全部通过 |
 | 安装器出厂内容测试 | 同上（`tests\factory-seed.test.mjs`） | 18 passed, 0 failed（record 校验 / legacy 升级 / manifest 合并保留用户改动） |
-| 运行时完整性 | `scripts\verify-runtime.ps1 -AppDir dist\stage\app` 与 `-AppDir D:\LinkBots-win7\app` | 各 54 passed, 0 failed（DSH 0.3.0-rc.3、node v24.22.3、WebView2 109.0.1518.78、overlay 与补丁 Python wheel 与 dsh-win7 安装包载荷逐字节一致、dsh-bots origin/main `d7275b2` 含 #141 修复、factory manifest 777/777、唯一 node.exe 在 `runtime\primary-runtime\dependencies\node\bin\node.exe`、无 `runtime\node.exe`、`LinkBots.exe`（无旧 `LinkBots-win7.exe`）、`answer-me-with-html` 6 文件 + `am.mjs --version` = 0.6.5、无 .pdb） |
+| 运行时完整性 | `scripts\verify-runtime.ps1 -AppDir dist\stage\app` 与 `-AppDir D:\LinkBots-win7\app` | 各 54 passed, 0 failed（DSH 0.3.0-rc.3、node v24.22.3、WebView2 109.0.1518.78、overlay 与补丁 Python wheel 与 dsh-win7 安装包载荷逐字节一致、dsh-bots origin/main `d7275b2` 含 #141 修复、factory manifest 783/783 (plugins 578 + skills 202 + profile 3)、唯一 node.exe 在 `runtime\primary-runtime\dependencies\node\bin\node.exe`、无 `runtime\node.exe`、`LinkBots.exe`（无旧 `LinkBots-win7.exe`）、`answer-me-with-html` 6 文件 + `am.mjs --version` = 0.6.5、无 .pdb） |
 | 目标框架 | `dist\app\LinkBots.exe.config` | `supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.5"` |
 | .NET 前置逻辑 | `installer\LinkBots-win7.nsi` | 读 `HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full` 的 Release，`< 378389` 才运行 `NDP451-KB2858728-x86-x64-AllOS-ENU.exe /q /norestart`；本机 533320 跳过（无 .NET 安装动作） |
 | 卸载子进程清理 | `installer\LinkBots-win7.nsi` | Win7 兼容：优先随包 pwsh 7，回退 Windows PowerShell 时用 `Get-WmiObject`（PS 2.0 可用）；安装目录经环境变量传入、不拼进脚本（已按小静复审意见修正） |
@@ -76,10 +76,10 @@ LinkBots-win7-Setup.exe /S /D=D:\LinkBots-win7
 
 ## 5. 出厂内容安装时解压（factory.7z 方案）与安装耗时
 
-- `scripts\build-factory-package.mjs` 把 `factory\plugins`（578 文件）、`factory\skills`（196 文件）和 `linkbot` profile 模板（`package.json` / `cordis.patch.yml` / `pnpm-workspace.yaml`）打成 `factory.7z`（3,162,450 B；原始 15,864,524 B / 777 文件，压缩率约 80%），并生成逐文件 SHA-256 的 `factory-manifest.json` 与 `seed-factory.mjs` 放进 `app\install\`；Setup 内嵌 `factory.7z`。
-- 安装器：全新安装直接把 `factory.7z` 解压到 `<安装根>\data` 后运行 `seed-factory.mjs record`（校验 777 个文件并写 `data\.factory-manifest.json`、`data\.factory-seed.json`，本次 `verified=true`）；升级时先解到临时目录再 `seed-factory.mjs merge`：与新版相同跳过、仍是旧出厂文件的更新、**用户改过的文件和用户新增文件保留**、旧版被删的出厂文件仅在未改过时删除、profile 模板已存在则永不覆盖。`tests\factory-seed.test.mjs` 18 项覆盖。
+- `scripts\build-factory-package.mjs` 把 `factory\plugins`（578 文件）、`factory\skills`（202 文件，含 answer-me-with-html 6 文件）和 `linkbot` profile 模板（`package.json` / `cordis.patch.yml` / `pnpm-workspace.yaml`）打成 `factory.7z`（3,498,200 B；原始 17,206,233 B / 783 文件，压缩率约 80%），并生成逐文件 SHA-256 的 `factory-manifest.json` 与 `seed-factory.mjs` 放进 `app\install\`；Setup 内嵌 `factory.7z`。
+- 安装器：全新安装直接把 `factory.7z` 解压到 `<安装根>\data` 后运行 `seed-factory.mjs record`（校验 783 个文件并写 `data\.factory-manifest.json`、`data\.factory-seed.json`，本次 `verified=true`）；升级时先解到临时目录再 `seed-factory.mjs merge`：与新版相同跳过、仍是旧出厂文件的更新、**用户改过的文件和用户新增文件保留**、旧版被删的出厂文件仅在未改过时删除、profile 模板已存在则永不覆盖。`tests\factory-seed.test.mjs` 18 项覆盖。
 - 启动时：`FactorySeed.Seeded` 看到 `data\.factory-manifest.json` 就跳过复制/解压（便携/开发模式无 manifest 时才首启复制一次并写 `.factory-seeded`）。
-- 实测耗时（本机 SSD，3 次）：`7za x factory.7z` 到空目录 1,045 / 1,027 / 1,025 ms（777 文件）；改前启动复制 `FactorySeed.Copy` 393 / 455 / 444 ms（578+196 文件，旧版首启一次）。安装阶段多约 1 秒，启动阶段不再有此开销；安装包内 factory 体积从 15.86 MB 降到 3.16 MB。
+- 实测耗时（本机 SSD，3 次）：`7za x factory.7z` 到空目录 1,045 / 1,027 / 1,025 ms（783 文件）；改前启动复制 `FactorySeed.Copy` 393 / 455 / 444 ms（578+202 文件，旧版首启一次）。安装阶段多约 1 秒，启动阶段不再有此开销；安装包内 factory 体积从 15.86 MB 降到 3.16 MB。
 - 整包安装耗时：改前 77.8 s；共享 WebView2 已存在时 52 s；本轮共享 WebView2 缺失、主安装包实际执行 WebView2 安装包时 76.9 s（含 WebView2 14 s 左右安装与 payload 解压）。静默卸载 21 s（此前构建），退出码 0。
 
 ## 5.1 运行时只保留一份 node.exe（外层 runtime\node.exe 已去掉）+ exe 更名 + answer-me-with-html 出厂技能
