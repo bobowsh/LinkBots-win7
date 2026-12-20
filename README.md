@@ -136,7 +136,7 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 
 | 插件 | 版本 | 兼容性 | 说明 |
 |---|---|---|---|
-| `@kadaliao/dsh-bots` | 0.27.3 | 兼容 | 侧栏 Bots 面板、团队模板、项目/需求/任务/连接器、用量、团队记忆/模板都正常渲染；数据读写正常。 |
+| `@kadaliao/dsh-bots` | 0.27.3 | 兼容 | 侧栏 Bots 面板、团队模板、项目/需求/任务/连接器、用量、团队记忆/模板都正常渲染与显示。 |
 | `dsh-screenshot` | 2.1.4 | 兼容 | 已加载无报错，聊天输入区截图入口在（需在会话里实际点击截图才算完整验证）。 |
 | `dsh-weknora-library` | 0.1.0 | 兼容 | 侧栏「资料库」入口和资料库面板（最近/我的资料/团队资料/新建知识库）正常渲染；数据依赖 `WEKNORA_BASE_URL` / `WEKNORA_API_KEY` / `WEKNORA_TENANT_ID`（不设时默认 `http://localhost:8080/api/v1`），本机未部署 WeKnora 时列表为空/加载中，属预期。 |
 | `dshmarket` | 1.88.3 | 兼容 | 「插件」页和「插件市场」页正常加载，社区目录（16.6k 条）能拉取。 |
