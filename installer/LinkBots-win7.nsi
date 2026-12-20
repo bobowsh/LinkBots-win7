@@ -1,0 +1,318 @@
+﻿; LinkBots-win7 NSIS installer.
+;
+; Installs the WinForms shell (net45) + the DSH 0.3.0-rc.3 runtime patched by dsh-win7
+; (Win7-patched node.exe under primary-runtime, win7-runtime-overlay, Python, pwsh) + WebView2 Fixed Version
+; 109.0.1518.78 + the LinkBots factory payload. Layout: install root <root>, with
+;   <root>\app  - LinkBots.exe and its files (runtime\, WebView2\, factory\, officecli\, boot\)
+;   <root>\data - the DSH home (the shell's default DSH_HOME)
+;
+; Prerequisite: .NET Framework 4.5 (not preinstalled on Windows 7; Release >= 378389 under
+; HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full). When missing, the bundled offline
+; installer NDP451-KB2858728-x86-x64-AllOS-ENU.exe runs silently (/q /norestart). Installing it
+; needs administrator rights: run this setup elevated (or from an administrator account) on a
+; machine without .NET 4.5+.
+;
+; The payload travels as ONE 7z archive (built by scripts\build-installer.ps1) and is unpacked with
+; the bundled 7za.exe: NSIS extracting tens of thousands of small files one by one is very slow,
+; while one 7z archive is a single copy plus a fast multi-threaded unpack.
+;
+; Staged by the build script:
+;   <stage>\payload.7z   -> $PLUGINSDIR\payload.7z   (the whole install tree: app\...)
+;   <stage>\7za.exe      -> $PLUGINSDIR\7za.exe
+
+Unicode true
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+
+!ifndef STAGE_DIR
+  !define STAGE_DIR "..\dist\stage"
+!endif
+!ifndef OUT_FILE
+  !define OUT_FILE "..\dist\LinkBots-win7-Setup.exe"
+!endif
+; The app icon (assets\LinkBots.ico): the installer/uninstaller window icon and the shortcuts' icon.
+!ifndef ICON_FILE
+  !define ICON_FILE "${__FILEDIR__}\..\assets\LinkBots.ico"
+!endif
+; Separate packages shipped BESIDE the Setup exe (not embedded in it): the .NET Framework 4.5
+; offline installer and the WebView2 Fixed Version 109 installer .exe. The installer only runs
+; them when the target machine does not have them yet.
+!define NDP_NAME "NDP451-KB2858728-x86-x64-AllOS-ENU.exe"
+!define WEBVIEW2_VERSION "109.0.1518.78"
+!define WEBVIEW2_PACKAGE "WebView2-Fixed-${WEBVIEW2_VERSION}-Setup.exe"
+!define WEBVIEW2_SHARED "$LOCALAPPDATA\WebView2\${WEBVIEW2_VERSION}"
+
+!define APP_NAME "LinkBots-win7"
+!define APP_VERSION "0.1.0"
+; .NET Framework 4.5 release key (4.5 or newer satisfies the shell).
+!define NET45_RELEASE 378389
+
+Name "${APP_NAME}"
+OutFile "${OUT_FILE}"
+; Per-user install, no elevation for the app itself: a silent /S install runs unattended without a
+; UAC prompt when the prerequisite is already present. The .NET 4.5 installer (only when missing)
+; needs administrator rights.
+InstallDir "$LOCALAPPDATA\LinkBots-win7"
+InstallDirRegKey HKCU "Software\LinkBots-win7" "InstallDir"
+RequestExecutionLevel user
+ShowInstDetails nevershow
+ShowUnInstDetails nevershow
+
+!define MUI_ICON "${ICON_FILE}"
+!define MUI_UNICON "${ICON_FILE}"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Var RebootNeeded
+
+Section "LinkBots-win7" SecInstall
+  SectionIn RO
+  SetDetailsPrint none
+  StrCpy $RebootNeeded 0
+
+  ; ---- prerequisite: .NET Framework 4.5 (or newer) ----
+  StrCpy $0 ""
+  SetRegView 64
+  ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
+  ${If} $0 == ""
+    SetRegView 32
+    ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
+    SetRegView 64
+  ${EndIf}
+  ${If} $0 == ""
+    StrCpy $0 0
+  ${EndIf}
+  SetRegView 64
+  ${If} $0 < ${NET45_RELEASE}
+    DetailPrint "Installing .NET Framework 4.5..."
+    ${IfNot} ${FileExists} "$EXEDIR\${NDP_NAME}"
+      ${If} ${Silent}
+        SetErrorLevel 3
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "缺少 .NET Framework 4.5 安装程序：$\r$\n$EXEDIR\${NDP_NAME}$\r$\n请把它与安装包放在同一目录后重试。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+    nsExec::ExecToLog '"$EXEDIR\${NDP_NAME}" /q /norestart'
+    Pop $1
+    ${If} $1 == 0
+      DetailPrint ".NET Framework 4.5 installed."
+    ${ElseIf} $1 == 3010
+      DetailPrint ".NET Framework 4.5 installed; a restart is required."
+      StrCpy $RebootNeeded 1
+    ${ElseIf} $1 == 1641
+      DetailPrint ".NET Framework 4.5 installed; a restart is required."
+      StrCpy $RebootNeeded 1
+    ${Else}
+      DetailPrint ".NET Framework 4.5 installer failed (exit code $1)."
+      ${If} ${Silent}
+        SetErrorLevel 3
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK ".NET Framework 4.5 安装失败（退出码 $1）。请以管理员身份运行安装程序，或先手动安装 .NET Framework 4.5 后重试。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+  ${EndIf}
+
+  ; ---- WebView2 Fixed Version 109: extracted once into %LOCALAPPDATA%\WebView2\<version> ----
+  ; The shell loads that shared folder directly; a later install/uninstall sees it there and skips
+  ; the 444 MB extraction (the folder is version-named, so a new fixed version is installed beside).
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=$PLUGINSDIR\7za.exe" "${STAGE_DIR}\7za.exe"
+  StrCpy $3 "skip"
+  ${IfNot} ${FileExists} "${WEBVIEW2_SHARED}\msedgewebview2.exe"
+    StrCpy $3 "install"
+  ${EndIf}
+  ${IfNot} ${FileExists} "${WEBVIEW2_SHARED}\${WEBVIEW2_VERSION}.manifest"
+    StrCpy $3 "install"
+  ${EndIf}
+  ${If} $3 == "install"
+    ${IfNot} ${FileExists} "$EXEDIR\${WEBVIEW2_PACKAGE}"
+      ${If} ${Silent}
+        SetErrorLevel 4
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "缺少 WebView2 运行时安装包：$\r$\n$EXEDIR\${WEBVIEW2_PACKAGE}$\r$\n请把它与安装包放在同一目录后重试。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+    DetailPrint "正在安装 WebView2 运行时 ${WEBVIEW2_VERSION}…"
+    nsExec::ExecToLog '"$EXEDIR\${WEBVIEW2_PACKAGE}" /S /D=${WEBVIEW2_SHARED}'
+    Pop $2
+    ${If} $2 != 0
+      ${If} ${Silent}
+        SetErrorLevel 4
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "运行 WebView2 运行时安装包失败（退出码 $2）。请检查磁盘空间后重试。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+    ${IfNot} ${FileExists} "${WEBVIEW2_SHARED}\msedgewebview2.exe"
+      ${If} ${Silent}
+        SetErrorLevel 4
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "WebView2 运行时不完整：没有找到 ${WEBVIEW2_SHARED}\msedgewebview2.exe。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+  ${Else}
+    DetailPrint "已检测到 WebView2 Fixed Version ${WEBVIEW2_VERSION}，跳过安装。"
+  ${EndIf}
+
+  ; ---- app payload (one 7z archive without WebView2, unpacked with the bundled 7za) ----
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=$PLUGINSDIR\payload.7z" "${STAGE_DIR}\payload.7z"
+
+  CreateDirectory "$INSTDIR"
+  DetailPrint "正在解压…"
+  nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x "$PLUGINSDIR\payload.7z" -o"$INSTDIR" -y -bso0 -bsp0'
+  Pop $0
+  ${If} $0 != 0
+    ${If} ${Silent}
+      SetErrorLevel 1
+    ${Else}
+      MessageBox MB_ICONSTOP|MB_OK "解压安装文件失败（7z 退出码 $0）。请检查磁盘空间后重试。"
+    ${EndIf}
+    Abort
+  ${EndIf}
+  ${IfNot} ${FileExists} "$INSTDIR\app\LinkBots.exe"
+    ${If} ${Silent}
+      SetErrorLevel 2
+    ${Else}
+      MessageBox MB_ICONSTOP|MB_OK "安装不完整：没有找到 $INSTDIR\app\LinkBots.exe。请检查磁盘空间后重试。"
+    ${EndIf}
+    Abort
+  ${EndIf}
+
+  ; Older installs kept a second copy at runtime\node.exe; the shell now uses primary-runtime's node.
+  Delete "$INSTDIR\app\runtime\node.exe"
+  ; Older installs used LinkBots-win7.exe; remove the stale image and its config after the rename.
+  Delete "$INSTDIR\app\LinkBots-win7.exe"
+  Delete "$INSTDIR\app\LinkBots-win7.exe.config"
+
+  ; ---- factory payload (plugins / skills / profile template) into data\ during install ----
+  ; factory.7z's archive root is the data\ layout (profiles\linkbot\node_modules, skills, profile
+  ; files). Fresh install: extract straight into data\ and record the SHA-256 manifest. Upgrade:
+  ; extract to a temp folder and let seed-factory.mjs update factory files while keeping
+  ; user-modified ones (it compares against data\.factory-manifest.json). Startup copies nothing.
+  CreateDirectory "$INSTDIR\data"
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=$PLUGINSDIR\factory.7z" "${STAGE_DIR}\factory.7z"
+  StrCpy $5 "fresh"
+  ${If} ${FileExists} "$INSTDIR\data\.factory-manifest.json"
+    StrCpy $5 "merge"
+  ${ElseIf} ${FileExists} "$INSTDIR\data\profiles\linkbot\node_modules\@kadaliao\dsh-bots\package.json"
+    StrCpy $5 "merge"
+  ${EndIf}
+  ${If} $5 == "fresh"
+    DetailPrint "正在解压出厂插件和技能到 data…"
+    nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x "$PLUGINSDIR\factory.7z" -o"$INSTDIR\data" -y -bso0 -bsp0'
+    Pop $4
+    ${If} $4 != 0
+      ${If} ${Silent}
+        SetErrorLevel 5
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "解压出厂插件/技能失败（7z 退出码 $4）。请检查磁盘空间后重试。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+    nsExec::ExecToLog '"$INSTDIR\app\runtime\primary-runtime\dependencies\node\bin\node.exe" "$INSTDIR\app\install\seed-factory.mjs" record "$INSTDIR\app" "$INSTDIR\data"'
+    Pop $4
+    ${If} $4 != 0
+      ${If} ${Silent}
+        SetErrorLevel 5
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "校验出厂插件/技能失败（seed-factory 退出码 $4）。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+  ${Else}
+    DetailPrint "正在更新出厂插件和技能（保留用户修改）…"
+    nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x "$PLUGINSDIR\factory.7z" -o"$PLUGINSDIR\factory-new" -y -bso0 -bsp0'
+    Pop $4
+    ${If} $4 != 0
+      ${If} ${Silent}
+        SetErrorLevel 5
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "解压新出厂插件/技能失败（7z 退出码 $4）。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+    nsExec::ExecToLog '"$INSTDIR\app\runtime\primary-runtime\dependencies\node\bin\node.exe" "$INSTDIR\app\install\seed-factory.mjs" merge "$INSTDIR\app" "$INSTDIR\data" "$PLUGINSDIR\factory-new"'
+    Pop $4
+    ${If} $4 != 0
+      ${If} ${Silent}
+        SetErrorLevel 5
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "更新出厂插件/技能失败（seed-factory 退出码 $4）。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+  ${EndIf}
+  CreateDirectory "$SMPROGRAMS"
+  CreateShortCut "$SMPROGRAMS\LinkBots-win7.lnk" "$INSTDIR\app\LinkBots.exe" "" "$INSTDIR\app\LinkBots.ico" 0
+  CreateShortCut "$DESKTOP\LinkBots-win7.lnk" "$INSTDIR\app\LinkBots.exe" "" "$INSTDIR\app\LinkBots.ico" 0
+
+  WriteUninstaller "$INSTDIR\app\uninstall.exe"
+  WriteRegStr HKCU "Software\LinkBots-win7" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "DisplayName" "LinkBots-win7"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "DisplayVersion" "${APP_VERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "DisplayIcon" "$INSTDIR\app\LinkBots.exe,0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "UninstallString" "$\"$INSTDIR\app\uninstall.exe$\" /S"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "QuietUninstallString" "$\"$INSTDIR\app\uninstall.exe$\" /S"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "NoRepair" 1
+
+  ${If} $RebootNeeded == 1
+    ${If} ${Silent}
+      SetErrorLevel 3010
+    ${Else}
+      MessageBox MB_ICONINFORMATION|MB_OK "已安装 .NET Framework 4.5，需要重启电脑后生效。"
+    ${EndIf}
+  ${EndIf}
+  SetDetailsPrint both
+SectionEnd
+
+Section "Uninstall"
+  SetDetailsPrint none
+  ; $INSTDIR in the uninstaller is not reliable: read the value we wrote, else use $EXEDIR\.. .
+  ReadRegStr $INSTDIR HKCU "Software\LinkBots-win7" "InstallDir"
+  ${If} $INSTDIR == ""
+    StrCpy $INSTDIR "$EXEDIR\.."
+  ${EndIf}
+  ; Stop a running shell and its DSH Host (node.exe) / WebView2 / CUA / officecli children so their
+  ; files unlock. Win7 SP1 only has PowerShell 2.0 (no Get-CimInstance), so use the bundled pwsh 7
+  ; when present and fall back to Windows PowerShell with Get-WmiObject on PS 2.0. The install dir
+  ; goes through the environment (never interpolated into the script), so quotes in the path are safe.
+  System::Call 'Kernel32::SetEnvironmentVariableW(w "LINKBOTS_UNINST_DIR", w "$INSTDIR")'
+  StrCpy $9 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  ${If} ${FileExists} "$INSTDIR\app\runtime\pwsh\pwsh.exe"
+    StrCpy $9 "$INSTDIR\app\runtime\pwsh\pwsh.exe"
+  ${EndIf}
+  nsExec::ExecToLog '"$9" -NoProfile -NonInteractive -Command $\"$$d = $$env:LINKBOTS_UNINST_DIR; if ($$d) { $$p = if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { Get-CimInstance Win32_Process } else { Get-WmiObject Win32_Process }; $$p | Where-Object { ($$_.Name -eq ''LinkBots.exe'' -or $$_.Name -eq ''node.exe'' -or $$_.Name -eq ''msedgewebview2.exe'' -or $$_.Name -eq ''dsh-cua-windows.exe'' -or $$_.Name -eq ''dsoffice.exe'') -and $$_.CommandLine -and $$_.CommandLine.IndexOf($$d, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } }$\"'
+  Sleep 800
+  Delete "$DESKTOP\LinkBots-win7.lnk"
+  Delete "$SMPROGRAMS\LinkBots-win7.lnk"
+  ; The whole install root (app + data), then the per-user state the shell wrote. A killed process
+  ; can hold its files for a moment: retry a few times.
+  RMDir /r "$INSTDIR"
+  RMDir /r "$APPDATA\LinkBots-win7"
+  Sleep 1500
+  RMDir /r "$INSTDIR"
+  RMDir /r "$APPDATA\LinkBots-win7"
+  Sleep 1500
+  RMDir /r "$INSTDIR"
+  RMDir /r "$APPDATA\LinkBots-win7"
+  ; The shared WebView2 Fixed Version runtime in %LOCALAPPDATA%\WebView2\<version> is left in place
+  ; (like a system runtime): the next install detects it and skips the 444 MB extraction.
+  DeleteRegKey HKCU "Software\LinkBots-win7"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7"
+SectionEnd
