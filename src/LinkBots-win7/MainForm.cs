@@ -126,9 +126,8 @@ namespace LinkBotsWin7
                 catch (Exception error)
                 {
                     throw new InvalidOperationException(
-                        "无法初始化 WebView2（需要 WebView2 Fixed Version " + ShellPaths.FixedWebView2Version
-                        + " 运行时，应在 %LOCALAPPDATA%\\WebView2\\" + ShellPaths.FixedWebView2Version
-                        + " 或程序目录的 WebView2\\ 下，也可设置 LINKBOTS_WIN7_WEBVIEW2_DIR）：" + error.Message, error);
+                        "无法初始化 WebView2（需要系统 WebView2 或随包的 WebView2 Fixed Version "
+                        + ShellPaths.FixedWebView2Version + " 运行时）：" + error.Message, error);
                 }
                 if (_closing) return;
 
@@ -238,16 +237,9 @@ namespace LinkBotsWin7
         {
             if (_webView.CoreWebView2 != null) return;
             var appDir = AppDomain.CurrentDomain.BaseDirectory;
-            var webView2Dir = ShellPaths.FindWebView2Dir(appDir, name => Environment.GetEnvironmentVariable(name));
-            if (webView2Dir == null)
-                throw new InvalidOperationException(
-                    "找不到 WebView2 Fixed Version " + ShellPaths.FixedWebView2Version + " 运行时：它应在 %LOCALAPPDATA%\\WebView2\\"
-                    + ShellPaths.FixedWebView2Version + "（安装器放入）或程序目录的 WebView2\\ 下，也可设置 LINKBOTS_WIN7_WEBVIEW2_DIR。");
             var folder = Path.Combine(_appData ?? ShellPaths.AppData(null), "WebView2");
             Directory.CreateDirectory(folder);
-            // Fixed Version: the runtime folder is passed explicitly, so the app never depends on an
-            // Evergreen WebView2 install (Windows 7 has none, and Evergreen stopped at 109 anyway).
-            var environment = await CoreWebView2Environment.CreateAsync(webView2Dir, folder);
+            var environment = await CreateWebView2EnvironmentAsync(appDir, folder);
             await _webView.EnsureCoreWebView2Async(environment);
             var core = _webView.CoreWebView2;
             if (core == null) throw new InvalidOperationException("WebView2 未能初始化");
@@ -260,6 +252,60 @@ namespace LinkBotsWin7
             HookAcceleratorKeys();
             // Polyfills first, then the desktop marker / frame / boot bridge (see PageInjection).
             await core.AddScriptToExecuteOnDocumentCreatedAsync(PageInjection.InitScript);
+        }
+
+        /// <summary>
+        /// Evergreen (system WebView2) when the host supports it and reports a newer version; the
+        /// bundled Fixed 109 otherwise. Windows 7 has no Evergreen at all, so it always takes Fixed
+        /// 109. A failed Evergreen creation also falls back to the bundled runtime when present, so
+        /// removing/updating the system WebView2 can never leave the shell unable to start.
+        /// </summary>
+        private async Task<CoreWebView2Environment> CreateWebView2EnvironmentAsync(string appDir, string userDataFolder)
+        {
+            string available = null;
+            try { available = CoreWebView2Environment.GetAvailableBrowserVersionString(null); }
+            catch { }
+            var mode = WebView2Selection.Choose(
+                ShellPaths.IsPreWindows8(),
+                available,
+                Environment.GetEnvironmentVariable(WebView2Selection.ForceFixedEnv));
+
+            if (mode == WebView2Mode.Evergreen)
+            {
+                try
+                {
+                    // A null browserExecutableFolder lets the installed (Evergreen) WebView2 take over.
+                    var evergreen = await CoreWebView2Environment.CreateAsync(null, userDataFolder, null);
+                    WriteWebView2ModeLog("Evergreen " + (available ?? "unknown"));
+                    return evergreen;
+                }
+                catch (Exception error)
+                {
+                    WriteWebView2ModeLog("Evergreen unavailable (" + error.Message + "); falling back to Fixed "
+                        + ShellPaths.FixedWebView2Version);
+                }
+            }
+
+            var fixedDir = ShellPaths.FindWebView2Dir(appDir, name => Environment.GetEnvironmentVariable(name));
+            if (fixedDir == null)
+                throw new InvalidOperationException(
+                    "找不到 WebView2 Fixed Version " + ShellPaths.FixedWebView2Version + " 运行时：它应在 %LOCALAPPDATA%\\WebView2\\"
+                    + ShellPaths.FixedWebView2Version + "（安装器放入）或程序目录的 WebView2\\ 下，也可设置 LINKBOTS_WIN7_WEBVIEW2_DIR。");
+            WriteWebView2ModeLog("Fixed " + ShellPaths.FixedWebView2Version + " (" + fixedDir + ")");
+            return await CoreWebView2Environment.CreateAsync(fixedDir, userDataFolder);
+        }
+
+        /// <summary>Leave a small, token-free evidence trail of which WebView2 runtime was selected.</summary>
+        private void WriteWebView2ModeLog(string message)
+        {
+            try
+            {
+                var dir = Path.Combine(_appData ?? ShellPaths.AppData(null), "logs");
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "webview2.log"),
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + Environment.NewLine);
+            }
+            catch { }
         }
 
         // The WinForms WebView2 control keeps its CoreWebView2Controller private and exposes no

@@ -43,4 +43,8 @@ Write-Host '== factory seed (installer-time 7z seeding) =='
 & $Node (Join-Path $root 'tests\factory-seed.test.mjs')
 if ($LASTEXITCODE -ne 0) { throw "factory seed tests failed: $LASTEXITCODE" }
 
+Write-Host '== WebView2 install decision (system pv vs bundled fallback) =='
+& $Node (Join-Path $root 'tests\webview2-install.test.mjs')
+if ($LASTEXITCODE -ne 0) { throw "WebView2 install decision tests failed: $LASTEXITCODE" }
+
 Write-Host 'all tests passed'

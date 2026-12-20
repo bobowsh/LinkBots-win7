@@ -23,6 +23,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "WordFunc.nsh"   ; ${VersionCompare}: compare the system WebView2 pv with the bundled version
 
 !ifndef STAGE_DIR
   !define STAGE_DIR "..\dist\stage"
@@ -41,6 +42,8 @@ Unicode true
 !define WEBVIEW2_VERSION "109.0.1518.78"
 !define WEBVIEW2_PACKAGE "WebView2-Fixed-${WEBVIEW2_VERSION}-Setup.exe"
 !define WEBVIEW2_SHARED "$LOCALAPPDATA\WebView2\${WEBVIEW2_VERSION}"
+; EdgeUpdate client id whose "pv" holds the installed (Evergreen) WebView2 version.
+!define WEBVIEW2_CLIENT_KEY "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 !define APP_NAME "LinkBots-win7"
 !define APP_VERSION "0.1.0"
@@ -71,6 +74,51 @@ ShowUnInstDetails nevershow
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
 Var RebootNeeded
+
+; Returns 1 only when the input is a dotted numeric version (digits and dots, at least one digit).
+; A malformed registry pv must never be treated as "newer" and skip the bundled Win7 fallback.
+Function IsDottedVersion
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  StrCpy $1 0
+  StrCpy $3 0
+  isdv_loop:
+    StrCpy $2 $0 1 $1
+    StrCmp $2 "" isdv_done
+    StrCmp $2 0 isdv_digit
+    StrCmp $2 1 isdv_digit
+    StrCmp $2 2 isdv_digit
+    StrCmp $2 3 isdv_digit
+    StrCmp $2 4 isdv_digit
+    StrCmp $2 5 isdv_digit
+    StrCmp $2 6 isdv_digit
+    StrCmp $2 7 isdv_digit
+    StrCmp $2 8 isdv_digit
+    StrCmp $2 9 isdv_digit
+    StrCmp $2 . isdv_next
+    goto isdv_bad
+  isdv_digit:
+    IntOp $3 $3 + 1
+  isdv_next:
+    IntOp $1 $1 + 1
+    goto isdv_loop
+  isdv_done:
+    ${If} $3 > 0
+      StrCpy $0 1
+    ${Else}
+      StrCpy $0 0
+    ${EndIf}
+    goto isdv_end
+  isdv_bad:
+    StrCpy $0 0
+  isdv_end:
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
 
 Section "LinkBots-win7" SecInstall
   SectionIn RO
@@ -121,18 +169,53 @@ Section "LinkBots-win7" SecInstall
     ${EndIf}
   ${EndIf}
 
-  ; ---- WebView2 Fixed Version 109: extracted once into %LOCALAPPDATA%\WebView2\<version> ----
-  ; The shell loads that shared folder directly; a later install/uninstall sees it there and skips
-  ; the 444 MB extraction (the folder is version-named, so a new fixed version is installed beside).
+  ; ---- WebView2: skip the 444 MB bundled Fixed 109 when a newer system runtime is present ----
+  ; Win7 has no Evergreen WebView2, so no pv is found and the bundled Fixed 109 is still installed
+  ; exactly as before. The bundled installer exe always ships beside Setup for that fallback.
+  ; LINKBOTS_WIN7_INSTALL_FORCE_FIXED=1 forces the bundled runtime even when a newer pv exists.
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File "/oname=$PLUGINSDIR\7za.exe" "${STAGE_DIR}\7za.exe"
-  StrCpy $3 "skip"
-  ${IfNot} ${FileExists} "${WEBVIEW2_SHARED}\msedgewebview2.exe"
-    StrCpy $3 "install"
+  StrCpy $7 ""  ; system WebView2 pv (empty = none installed)
+  StrCpy $6 ""  ; ${VersionCompare} result
+  ReadEnvStr $8 "LINKBOTS_WIN7_INSTALL_FORCE_FIXED"
+  ${If} $8 != "1"
+    SetRegView 64
+    ReadRegStr $7 HKLM "${WEBVIEW2_CLIENT_KEY}" "pv"
+    SetRegView 32
+    ${If} $7 == ""
+      ReadRegStr $7 HKLM "${WEBVIEW2_CLIENT_KEY}" "pv"
+    ${EndIf}
+    SetRegView 64
+    ${If} $7 == ""
+      ReadRegStr $7 HKCU "${WEBVIEW2_CLIENT_KEY}" "pv"
+    ${EndIf}
   ${EndIf}
-  ${IfNot} ${FileExists} "${WEBVIEW2_SHARED}\${WEBVIEW2_VERSION}.manifest"
-    StrCpy $3 "install"
+  StrCpy $3 "install"
+  ${If} $7 != ""
+    Push $7
+    Call IsDottedVersion
+    Pop $0
+    ${If} $0 == 1
+      ; WordFunc's VersionCompare: 1 = first newer, 2 = second newer, 0 = equal.
+      ${VersionCompare} "$7" "${WEBVIEW2_VERSION}" $6
+      ${If} $6 == 0
+        StrCpy $3 "skip"
+      ${ElseIf} $6 == 1
+        StrCpy $3 "skip"
+      ${EndIf}
+      ${If} $3 == "skip"
+        DetailPrint "系统 WebView2 $7 不低于随包的 ${WEBVIEW2_VERSION}，跳过 444 MB 的 Fixed 运行时安装。"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  ; The shared Fixed 109 folder from a previous install also satisfies the requirement.
+  ${If} $3 == "install"
+    ${If} ${FileExists} "${WEBVIEW2_SHARED}\msedgewebview2.exe"
+      ${If} ${FileExists} "${WEBVIEW2_SHARED}\${WEBVIEW2_VERSION}.manifest"
+        StrCpy $3 "skip"
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
   ${If} $3 == "install"
     ${IfNot} ${FileExists} "$EXEDIR\${WEBVIEW2_PACKAGE}"
@@ -163,7 +246,7 @@ Section "LinkBots-win7" SecInstall
       Abort
     ${EndIf}
   ${Else}
-    DetailPrint "已检测到 WebView2 Fixed Version ${WEBVIEW2_VERSION}，跳过安装。"
+    DetailPrint "已满足 WebView2 要求（系统 pv=$7 / 随包 Fixed ${WEBVIEW2_VERSION}），跳过安装。"
   ${EndIf}
 
   ; ---- app payload (one 7z archive without WebView2, unpacked with the bundled 7za) ----
