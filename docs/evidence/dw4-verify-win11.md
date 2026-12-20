@@ -1,16 +1,18 @@
 # DW-4 LinkBots-win7 验证记录：Windows 11 22631 真机（安装 / 界面 / 插件）
 
-> 日期：2026-12-20 · 机器：本机 Windows 11 22631 x64（已装 .NET Framework 4.8，Release 533320 ≥ 378389）· 安装包：`dist\LinkBots-win7-Setup.exe`（557,785,734 B，sha256 `2a028075810c5dcf60954db0b3abf34b9a8deae808d6f8dec0cd0acf1c7c7246`）
+> 日期：2026-12-20 · 机器：本机 Windows 11 22631 x64（已装 .NET Framework 4.8，Release 533320 ≥ 378389）· 当前安装包：`dist\LinkBots-win7-Setup.exe`（343,376,148 B，sha256 `cdb2165a75f4e47a728e6f3bd16c8eed0746c66188efd5e048e5021f234fc976`）；同目录发布文件：`NDP451-KB2858728-x86-x64-AllOS-ENU.exe`（70,087,104 B，sha256 `5ded8628…`）、`WebView2-Fixed-109.0.1518.78.7z`（147,093,982 B，sha256 `c3bbffd3…`）
 
 ## 1. 测试与校验
 
 | 检查 | 命令 | 结果 |
 |---|---|---|
-| C# 单测（net45 / C# 6） | `powershell -ExecutionPolicy Bypass -File scripts\test.ps1` | 119 passed, 0 failed |
-| 注入脚本 Node 测试 | 同上（`tests\inject.test.mjs`） | 25 passed, 0 failed；`node --check` 全部通过 |
-| 运行时完整性 | `scripts\verify-runtime.ps1` | 42 passed, 0 failed（DSH 0.3.0-rc.3、node v24.22.3、WebView2 109.0.1518.78、win7 overlay 与补丁 Python wheel 与 dsh-win7 安装包载荷逐字节一致、无 .pdb） |
+| C# 单测（net45 / C# 6） | `powershell -ExecutionPolicy Bypass -File scripts\test.ps1` | 131 passed, 0 failed |
+| 注入脚本 Node 测试 | 同上（`tests\inject.test.mjs`） | 51 passed, 0 failed；`node --check` 全部通过 |
+| 安装器出厂内容测试 | 同上（`tests\factory-seed.test.mjs`） | 18 passed, 0 failed（record 校验 / legacy 升级 / manifest 合并保留用户改动） |
+| 运行时完整性 | `scripts\verify-runtime.ps1 -AppDir dist\stage\app` | 50 passed, 0 failed（DSH 0.3.0-rc.3、node v24.22.3、WebView2 109.0.1518.78、overlay 与补丁 Python wheel 与 dsh-win7 安装包载荷逐字节一致、dsh-bots origin/main `d7275b2` 含 #141 修复、factory manifest 777/777、无 .pdb） |
 | 目标框架 | `dist\app\LinkBots-win7.exe.config` | `supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.5"` |
-| .NET 前置逻辑 | `installer\LinkBots-win7.nsi` | 读 `HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full` 的 Release，`< 378389` 才运行 `NDP451-KB2858728-x86-x64-AllOS-ENU.exe /q /norestart`；本机 533320 跳过（安装耗时 78 s，无 .NET 安装动作） |
+| .NET 前置逻辑 | `installer\LinkBots-win7.nsi` | 读 `HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full` 的 Release，`< 378389` 才运行 `NDP451-KB2858728-x86-x64-AllOS-ENU.exe /q /norestart`；本机 533320 跳过（无 .NET 安装动作） |
+| 卸载子进程清理 | `installer\LinkBots-win7.nsi` | Win7 兼容：优先随包 pwsh 7，回退 Windows PowerShell 时用 `Get-WmiObject`（PS 2.0 可用）；安装目录经环境变量传入、不拼进脚本（已按小静复审意见修正） |
 
 ## 2. 静默安装
 
@@ -18,14 +20,14 @@
 LinkBots-win7-Setup.exe /S /D=D:\LinkBots-win7
 ```
 
-- 退出码 **0**，耗时 77.8 s，无窗口/弹窗。
-- 结果：`D:\LinkBots-win7\app`（30,182 个文件，约 1.7 GB）+ `D:\LinkBots-win7\data`；无 `.pdb`。
+- 退出码 **0**，本轮构建全新安装 52 s（静默卸载 21 s），无窗口/弹窗。改前旧安装包为 77.8 s（内嵌 WebView2，解压 30,182 文件 / 1.7 GB）；本轮 WebView2 已在共享目录 `%LOCALAPPDATA%\WebView2\109.0.1518.78` 被检测到而跳过 444 MB 解压，factory 内容安装时解压约 1.0 s（见第 5 节）。
+- 结果：`D:\LinkBots-win7\app`（30,017 个文件，1,272.6 MB）+ `D:\LinkBots-win7\data`（794 文件，15.3 MB，含安装时解压的出厂 plugins/skills 与 `.factory-manifest.json`/`.factory-seed.json`）；无 `.pdb`。
 - 快捷方式：`D:\Users\bobowsh\Desktop\LinkBots-win7.lnk`、`D:\Users\bobowsh\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\LinkBots-win7.lnk`。
 - 注册表：`HKCU\Software\LinkBots-win7\InstallDir = D:\LinkBots-win7`；`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7` 的 `UninstallString` / `QuietUninstallString` 为 `"D:\LinkBots-win7\app\uninstall.exe" /S`。
 
 ## 3. 启动与界面
 
-- 启动 `D:\LinkBots-win7\app\LinkBots-win7.exe`；Host 输出 `dsh web: http://127.0.0.1:61204/?token=<hidden>`（`%APPDATA%\LinkBots-win7\logs\host.log`，token 已脱敏）。
+- 启动 `D:\LinkBots-win7\app\LinkBots-win7.exe`；Host 输出 `dsh web: http://127.0.0.1:17492/?token=<hidden>`（本轮 17:49:11 的 `%APPDATA%\LinkBots-win7\logs\host.log`，token 已脱敏；此前一轮端口 61204）。
 - 页面 UA：`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36 Edg/109.0.1518.78`（WebView2 Fixed 109）。
 - 页面标题 `DSH 本地构建`，版本 `0.3.0-rc.3-ea9a6d4`；无 `重新连接中` / `加载中`（首次连接时有一条 `generation is still not ready` 警告，随后自动恢复）。
 - 注入验证：`Promise.withResolvers`、`AbortSignal.any`、`String.prototype.isWellFormed` 均为 `function`；`window.dshDesktop` 为 `object`；标题栏按钮 `#linkbot-cs-caption` 存在，无边框窗口可拖拽/最小化/最大化/关闭。
@@ -52,7 +54,32 @@ LinkBots-win7-Setup.exe /S /D=D:\LinkBots-win7
 - 其它 109 之后特性：`Promise.withResolvers`/`AbortSignal.any` 等由 `inject/polyfill.js` 覆盖（inject 测试 37 项）；`scrollbar-width`/`subgrid`/`animation-timeline`/`@starting-style`/CSS anchor 定位在 109 仅降级或忽略（菜单有 JS 定位兜底，实测正常）；`@container`/`:has()` 109 已支持。
 - `verify-runtime.ps1` 新增 chromium109 盘点检查，现为 44 passed / 0 failed。
 
-## 5. 说明
+## 4.2 「导入 bot → 选择文件夹…」原生文件夹选择框（dsh-bots d7275b2 / #141）
+
+- 根因：新壳没有 Electron preload 提供的 `window.__DSH_DIRECTORY_PICKER__` 桥，dsh-bots 的 `LegacyImportModal` 只能走 Web 选择器并报红字「这里打不开文件夹选择框，请直接输入或粘贴路径。」；另外旧包里 dsh-bots 是旧版本，`LegacyImportModal` 没收到 `env`。
+- 修复：
+  1. 打包时若 `dsh-bots` 最新 `origin/main`（`d7275b2`，v0.27.3）更新则重新打包，把 commit sha 写进 `@kadaliao/dsh-bots/dsh-bots-build.json`；`verify-runtime.ps1` 校验 commit 等于 `origin/main` 且 client.js 含 `env.pickDirectory`/`#141` 关键代码，旧了直接失败。本次构建 `fetched=false`（git fetch 超时，沿用本地 `origin/main`，已用 GitHub API 核对远端 main 就是 `d7275b26b8…`）。
+  2. 壳新增 `src/LinkBots-win7/inject/directory-picker.js`：定义 `window.__DSH_DIRECTORY_PICKER__.pick()`，通过 `chrome.webview.postMessage` 请求主进程 `MainForm.PickDirectory` 弹原生 `FolderBrowserDialog`，结果用 `postMessage` 回传。
+- 真机验证（安装到 `D:\LinkBots-win7`）：启动 → Bots → 「新建 Bot」→「导入 bot」→ 点「选择文件夹…」，弹出系统「浏览文件夹」对话框（标题「浏览文件夹」、内含「选择文件夹」与目录树），页面无红色报错；截图 `docs/evidence/installed/import-folder-dialog.png`（用 `tmp/find-dialog.ps1` 枚举 `#32770` 对话框并用 `PrintWindow` 截取，再发 `WM_CLOSE` 关闭）。
+
+## 4.3 启动自动进入 Bots 并折叠左侧边栏
+
+- 壳新增 `src/LinkBots-win7/inject/bots-startup.js`（逻辑同 LinkBotsCs）：页面加载后若 1.5 s 宽限期内没有面板，则点击侧栏 Bots 入口；确认 Bots 面板已显示且左侧栏未折叠时，点击折叠按钮（`收起…侧边栏` / `Toggle left sidebar`）；用户已有点击/按键则不干预。用户手动操作后不再触发（`pointerdown`/`keydown` 一次性取消）。
+- 真机验证（同一安装）：启动后自动显示 Bots 面板，左侧 DSH 导航栏折叠为图标栏（顶部仅留面板切换与新建图标），截图 `docs/evidence/installed/installed-startup-bots-folded.png`；Node 行为测试见 `tests\inject.test.mjs`。
+
+## 4.4 Bots 列表姓名左侧头像渲染异常
+
+- 已按 4.1 修复并用真机截图复核：`docs/evidence/installed/installed-bots-avatar-fixed.png` 中 Atlas 头像为紫色渐变圆形、白字「AT」清晰，状态点边框正常。
+
+## 5. 出厂内容安装时解压（factory.7z 方案）与安装耗时
+
+- `scripts\build-factory-package.mjs` 把 `factory\plugins`（578 文件）、`factory\skills`（196 文件）和 `linkbot` profile 模板（`package.json` / `cordis.patch.yml` / `pnpm-workspace.yaml`）打成 `factory.7z`（3,162,248 B；原始 15,864,457 B / 777 文件，压缩率约 80%），并生成逐文件 SHA-256 的 `factory-manifest.json` 与 `seed-factory.mjs` 放进 `app\install\`；Setup 内嵌 `factory.7z`。
+- 安装器：全新安装直接把 `factory.7z` 解压到 `<安装根>\data` 后运行 `seed-factory.mjs record`（校验 777 个文件并写 `data\.factory-manifest.json`、`data\.factory-seed.json`，本次 `verified=true`）；升级时先解到临时目录再 `seed-factory.mjs merge`：与新版相同跳过、仍是旧出厂文件的更新、**用户改过的文件和用户新增文件保留**、旧版被删的出厂文件仅在未改过时删除、profile 模板已存在则永不覆盖。`tests\factory-seed.test.mjs` 18 项覆盖。
+- 启动时：`FactorySeed.Seeded` 看到 `data\.factory-manifest.json` 就跳过复制/解压（便携/开发模式无 manifest 时才首启复制一次并写 `.factory-seeded`）。
+- 实测耗时（本机 SSD，3 次）：`7za x factory.7z` 到空目录 1,045 / 1,027 / 1,025 ms（777 文件）；改前启动复制 `FactorySeed.Copy` 393 / 455 / 444 ms（578+196 文件，旧版首启一次）。安装阶段多约 1 秒，启动阶段不再有此开销；安装包内 factory 体积从 15.86 MB 降到 3.16 MB。
+- 整包安装耗时：改前 77.8 s → 改后 52 s（注：改后本次安装检测到共享 WebView2 已存在而跳过 444 MB 解压，差值同时包含 WebView2 共享去重与 factory 改安装时解压，并非全部来自 7z）。静默卸载 21 s，退出码 0。
+
+## 6. 说明
 
 - 资料库（weknora）的数据需要环境变量 `WEKNORA_BASE_URL` / `WEKNORA_API_KEY` / `WEKNORA_TENANT_ID` 指向可用的 WeKnora 服务；本机未部署，因此只验证了插件加载与界面渲染。
 - `dsh-screenshot` 已加载且插件页无报错；聊天内实际截图按钮未在本轮点击验证。

@@ -127,7 +127,8 @@ namespace LinkBotsWin7
                 {
                     throw new InvalidOperationException(
                         "无法初始化 WebView2（需要 WebView2 Fixed Version " + ShellPaths.FixedWebView2Version
-                        + " 运行时，放在程序目录的 WebView2\\ 下，或设置 LINKBOTS_WIN7_WEBVIEW2_DIR）：" + error.Message, error);
+                        + " 运行时，应在 %LOCALAPPDATA%\\WebView2\\" + ShellPaths.FixedWebView2Version
+                        + " 或程序目录的 WebView2\\ 下，也可设置 LINKBOTS_WIN7_WEBVIEW2_DIR）：" + error.Message, error);
                 }
                 if (_closing) return;
 
@@ -165,10 +166,15 @@ namespace LinkBotsWin7
                 var profileCreated = ProfileBootstrap.Ensure(dshHome, factory ? FactorySeed.Bundles : null);
                 if (factory)
                 {
-                    // Copy the factory payload (never overwrites existing files) so a profile from an
-                    // earlier build picks up newly added factory plugins (dsh-weknora-library), and
-                    // merge the factory bundles its manifest does not list yet.
-                    FactorySeed.Copy(appDir, dshHome);
+                    // Installed builds already have the factory payload unpacked into data\ by the
+                    // installer (data\.factory-manifest.json) — startup copies nothing. A portable/dev
+                    // run (no manifest) seeds once here and marks the home; upgrades come from the
+                    // installer's manifest-based merge.
+                    if (!FactorySeed.Seeded(dshHome))
+                    {
+                        FactorySeed.Copy(appDir, dshHome);
+                        FactorySeed.MarkSeeded(dshHome);
+                    }
                     if (!profileCreated) ProfileBootstrap.MergeBundles(dshHome, FactorySeed.Bundles);
                 }
 
@@ -235,7 +241,8 @@ namespace LinkBotsWin7
             var webView2Dir = ShellPaths.FindWebView2Dir(appDir, name => Environment.GetEnvironmentVariable(name));
             if (webView2Dir == null)
                 throw new InvalidOperationException(
-                    "找不到 WebView2 Fixed Version " + ShellPaths.FixedWebView2Version + " 运行时：把解压好的运行时（含 msedgewebview2.exe）放到程序目录的 WebView2\\ 下。");
+                    "找不到 WebView2 Fixed Version " + ShellPaths.FixedWebView2Version + " 运行时：它应在 %LOCALAPPDATA%\\WebView2\\"
+                    + ShellPaths.FixedWebView2Version + "（安装器放入）或程序目录的 WebView2\\ 下，也可设置 LINKBOTS_WIN7_WEBVIEW2_DIR。");
             var folder = Path.Combine(_appData ?? ShellPaths.AppData(null), "WebView2");
             Directory.CreateDirectory(folder);
             // Fixed Version: the runtime folder is passed explicitly, so the app never depends on an
@@ -314,6 +321,13 @@ namespace LinkBotsWin7
                         case "drag": BeginWindowDrag(); break;
                     }
                 }
+                else if (source == "linkbot-directory-picker")
+                {
+                    // The page's desktop folder-picker bridge (PageInjection.DirectoryPickerScript):
+                    // show the native folder dialog on the UI thread and post the chosen path back.
+                    var id = root.ContainsKey("id") ? root["id"] : null;
+                    if (IsHandleCreated) BeginInvoke(new Action(() => PickDirectory(id)));
+                }
                 else if (source == "linkbot-cs-boot")
                 {
                     if (!root.ContainsKey("cmd")) return;
@@ -326,6 +340,37 @@ namespace LinkBotsWin7
                         else if (what == "data") OpenPath(_dshHome ?? DefaultDshHome());
                     }
                 }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// The desktop folder picker (globalThis.__DSH_DIRECTORY_PICKER__.pick()): DSH's native directory
+        /// picker and dsh-bots' "选择文件夹…" wait for the chosen path; cancel resolves null.
+        /// </summary>
+        private void PickDirectory(object id)
+        {
+            string path = null;
+            try
+            {
+                using (var dialog = new FolderBrowserDialog())
+                {
+                    dialog.Description = "选择文件夹";
+                    dialog.ShowNewFolderButton = true;
+                    var start = _dshHome ?? DefaultDshHome();
+                    if (!string.IsNullOrEmpty(start) && Directory.Exists(start)) dialog.SelectedPath = start;
+                    if (dialog.ShowDialog(this) == DialogResult.OK) path = dialog.SelectedPath;
+                }
+            }
+            catch { }
+            try
+            {
+                var payload = new Dictionary<string, object>();
+                payload["source"] = "linkbot-directory-picker";
+                payload["id"] = id;
+                payload["path"] = path;
+                var core = _webView.CoreWebView2;
+                if (core != null) core.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(payload));
             }
             catch { }
         }

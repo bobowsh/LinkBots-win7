@@ -64,15 +64,27 @@ namespace LinkBotsWin7
         }
 
         /// <summary>
-        /// The WebView2 Fixed Version runtime folder: LINKBOTS_WIN7_WEBVIEW2_DIR (or the LinkBotsCs
-        /// name), else WebView2\ beside the exe. Null when it does not hold msedgewebview2.exe.
+        /// The WebView2 Fixed Version runtime folder: LINKBOTS_WIN7_WEBVIEW2_DIR, else the shared copy
+        /// the installer puts in %LOCALAPPDATA%\WebView2\109.0.1518.78, else WebView2\ beside the exe
+        /// (portable/dev fallback). Null when the folder does not hold msedgewebview2.exe.
         /// </summary>
         public static string FindWebView2Dir(string appDir, Func<string, string> readEnv)
         {
+            var localAppData = readEnv("LOCALAPPDATA");
+            if (string.IsNullOrWhiteSpace(localAppData))
+                localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return FindWebView2Dir(appDir, readEnv, localAppData);
+        }
+
+        /// <summary>The same lookup with an explicit %LOCALAPPDATA% (for tests).</summary>
+        public static string FindWebView2Dir(string appDir, Func<string, string> readEnv, string localAppData)
+        {
             var configured = FirstEnv(readEnv, "LINKBOTS_WIN7_WEBVIEW2_DIR");
             var candidates = new List<string>();
-            candidates.Add(Path.Combine(appDir, "WebView2"));
             if (!string.IsNullOrWhiteSpace(configured)) candidates.Add(configured);
+            if (!string.IsNullOrWhiteSpace(localAppData))
+                candidates.Add(Path.Combine(localAppData, "WebView2", FixedWebView2Version));
+            candidates.Add(Path.Combine(appDir, "WebView2"));
             foreach (var candidate in candidates)
             {
                 try

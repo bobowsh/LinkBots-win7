@@ -38,7 +38,15 @@ $nodeExe = Join-Path $AppDir 'runtime\node.exe'
 $dshRuntime = Join-Path $AppDir 'runtime\dsh-runtime'
 $primary = Join-Path $AppDir 'runtime\primary-runtime'
 $pwshDir = Join-Path $AppDir 'runtime\pwsh'
-$wv2 = Join-Path $AppDir 'WebView2'
+# WebView2 Fixed 109 lives in the staged app tree before packing; after installation it is the
+# shared %LOCALAPPDATA%\WebView2\109.0.1518.78 copy (the installer no longer puts it under app\).
+$wv2 = ''
+$wvCandidates = @()
+if ($env:LINKBOTS_WIN7_WEBVIEW2_DIR) { $wvCandidates += $env:LINKBOTS_WIN7_WEBVIEW2_DIR }
+if ($env:LOCALAPPDATA) { $wvCandidates += (Join-Path $env:LOCALAPPDATA 'WebView2\109.0.1518.78') }
+$wvCandidates += (Join-Path $AppDir 'WebView2')
+$wv2 = $wvCandidates | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'msedgewebview2.exe') } | Select-Object -First 1
+if (-not $wv2) { $wv2 = Join-Path $AppDir 'WebView2' }
 
 # ---- shell ----
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'LinkBots-win7.exe')) 'shell: LinkBots-win7.exe'
@@ -59,6 +67,57 @@ if (Test-Path -LiteralPath $dshBotsClient) {
   $dshBotsPatched = $clientText.Contains('const mixColor =') -and -not $clientText.Contains('color-mix(in srgb, ${') -and -not $clientText.Contains('color-mix(in srgb, var(')
 }
 Check $dshBotsPatched 'factory: dsh-bots client patched for Chromium 109 (no CSS color-mix())'
+# ---- dsh-bots provenance: packaged from the latest origin/main, local templates kept, key fixes in ----
+$botsBuildPath = Join-Path $AppDir 'factory\plugins\@kadaliao\dsh-bots\dsh-bots-build.json'
+$botsBuildOk = $false
+$botsBuildMsg = 'factory: dsh-bots provenance (dsh-bots-build.json with origin/main commit)'
+if (Test-Path -LiteralPath $botsBuildPath) {
+  $botsBuild = Get-Content -LiteralPath $botsBuildPath -Raw | ConvertFrom-Json
+  $botsBuildOk = $botsBuild.commit -match '^[0-9a-f]{40}$'
+  $botsRepo = 'E:\dsbot-work\dsh-bots'
+  if ($botsBuildOk -and (Test-Path -LiteralPath (Join-Path $botsRepo '.git'))) {
+    $originMain = (& git -C $botsRepo rev-parse --verify origin/main 2>$null | Select-Object -First 1)
+    if ($originMain -match '^[0-9a-f]{40}$') {
+      if ($originMain -ne $botsBuild.commit) {
+        $botsBuildOk = $false
+        $botsBuildMsg = "factory: dsh-bots is stale (packaged $($botsBuild.commit.Substring(0,7)), origin/main is $($originMain.Substring(0,7)))"
+      } else {
+        $botsBuildMsg = "factory: dsh-bots from origin/main $($botsBuild.commit.Substring(0,7)) (version $($botsBuild.version), fetched=$($botsBuild.fetched))"
+      }
+    }
+  }
+  if ($botsBuildOk) {
+    $tplPath = Join-Path $AppDir 'factory\plugins\@kadaliao\dsh-bots\lib\templates.mjs'
+    $tplOk = (Test-Path -LiteralPath $tplPath) -and ((Get-FileHash -LiteralPath $tplPath -Algorithm SHA256).Hash.ToLowerInvariant() -eq $botsBuild.localTemplatesSha256)
+    Check $tplOk 'factory: dsh-bots local expert templates (lib/templates.mjs) preserved and match the recorded sha256'
+  }
+}
+Check $botsBuildOk $botsBuildMsg
+$botsClient = ''
+$botsIndex = ''
+if (Test-Path -LiteralPath $dshBotsClient) { $botsClient = [System.IO.File]::ReadAllText($dshBotsClient) }
+$botsIndexPath = Join-Path $AppDir 'factory\plugins\@kadaliao\dsh-bots\index.js'
+if (Test-Path -LiteralPath $botsIndexPath) { $botsIndex = [System.IO.File]::ReadAllText($botsIndexPath) }
+Check ($botsClient.Contains('function LegacyImportModal({ t, onClose, onDone, toast, canPick, env })') -and $botsClient.Contains('globalThis.__DSH_DIRECTORY_PICKER__') -and $botsClient.Contains('canPickDirectory')) 'factory: dsh-bots carries the #141 folder-picker fix (env.pickDirectory + __DSH_DIRECTORY_PICKER__)'
+Check ($botsClient.Contains('dshb-board-card') -or $botsIndex.Length -gt 500000) 'factory: dsh-bots index/client bundles are the latest main build'
+# ---- factory package (installer-time seeding): manifest matches the factory tree, seed script + 7z in place ----
+$fmPath = Join-Path $AppDir 'install\factory-manifest.json'
+$fmOk = $false
+$fmMsg = 'factory package: manifest matches factory tree (plugins/skills), seed script present'
+if (Test-Path -LiteralPath $fmPath) {
+  $fm = Get-Content -LiteralPath $fmPath -Raw | ConvertFrom-Json
+  $pluginCount = @(Get-ChildItem -LiteralPath (Join-Path $AppDir 'factory\plugins') -Recurse -File -ErrorAction SilentlyContinue).Count
+  $skillCount = @(Get-ChildItem -LiteralPath (Join-Path $AppDir 'factory\skills') -Recurse -File -ErrorAction SilentlyContinue).Count
+  $manifestPlugin = @($fm.files.PSObject.Properties | Where-Object { $_.Name -like 'profiles/linkbot/node_modules/*' }).Count
+  $manifestSkill = @($fm.files.PSObject.Properties | Where-Object { $_.Name -like 'skills/*' }).Count
+  $seedScript = Join-Path $AppDir 'install\seed-factory.mjs'
+  $profileTpl = Join-Path $AppDir 'install\factory-manifest.json'
+  $fmOk = ($manifestPlugin -eq $pluginCount) -and ($manifestSkill -eq $skillCount) -and ($manifestPlugin -gt 0) -and ($manifestSkill -gt 0) -and (Test-Path -LiteralPath $seedScript)
+  $fmMsg = "factory package: manifest matches factory tree (plugins $manifestPlugin/$pluginCount, skills $manifestSkill/$skillCount) + seed-factory.mjs"
+}
+Check $fmOk $fmMsg
+$factoryPkg = Join-Path (Split-Path -Parent $AppDir) 'factory.7z'
+Check (Test-Path -LiteralPath $factoryPkg) 'factory package: factory.7z in the stage dir (installer extracts it into data\)'
 Check (Test-Path -LiteralPath (Join-Path $AppDir 'officecli\runtime\officecli.exe')) 'factory: officecli'
 
 # ---- WebView2 Fixed Version 109 ----

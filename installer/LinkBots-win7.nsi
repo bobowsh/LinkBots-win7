@@ -34,10 +34,13 @@ Unicode true
 !ifndef ICON_FILE
   !define ICON_FILE "${__FILEDIR__}\..\assets\LinkBots.ico"
 !endif
-; The .NET Framework 4.5 offline installer (NDP451-KB2858728-x86-x64-AllOS-ENU.exe).
-!ifndef NDP_FILE
-  !define NDP_FILE "${__FILEDIR__}\..\dist\deps\NDP451-KB2858728-x86-x64-AllOS-ENU.exe"
-!endif
+; Separate packages shipped BESIDE the Setup exe (not embedded in it): the .NET Framework 4.5
+; offline installer and the WebView2 Fixed Version 109 runtime archive. The installer only runs /
+; extracts them when the target machine does not have them yet.
+!define NDP_NAME "NDP451-KB2858728-x86-x64-AllOS-ENU.exe"
+!define WEBVIEW2_VERSION "109.0.1518.78"
+!define WEBVIEW2_PACKAGE "WebView2-Fixed-${WEBVIEW2_VERSION}.7z"
+!define WEBVIEW2_SHARED "$LOCALAPPDATA\WebView2\${WEBVIEW2_VERSION}"
 
 !define APP_NAME "LinkBots-win7"
 !define APP_VERSION "0.1.0"
@@ -89,9 +92,15 @@ Section "LinkBots-win7" SecInstall
   SetRegView 64
   ${If} $0 < ${NET45_RELEASE}
     DetailPrint "Installing .NET Framework 4.5..."
-    InitPluginsDir
-    File "/oname=$PLUGINSDIR\ndp45.exe" "${NDP_FILE}"
-    nsExec::ExecToLog '"$PLUGINSDIR\ndp45.exe" /q /norestart'
+    ${IfNot} ${FileExists} "$EXEDIR\${NDP_NAME}"
+      ${If} ${Silent}
+        SetErrorLevel 3
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "缺少 .NET Framework 4.5 安装程序：$\r$\n$EXEDIR\${NDP_NAME}$\r$\n请把它与安装包放在同一目录后重试。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+    nsExec::ExecToLog '"$EXEDIR\${NDP_NAME}" /q /norestart'
     Pop $1
     ${If} $1 == 0
       DetailPrint ".NET Framework 4.5 installed."
@@ -112,11 +121,55 @@ Section "LinkBots-win7" SecInstall
     ${EndIf}
   ${EndIf}
 
-  ; ---- app payload (one 7z archive, unpacked with the bundled 7za) ----
+  ; ---- WebView2 Fixed Version 109: extracted once into %LOCALAPPDATA%\WebView2\<version> ----
+  ; The shell loads that shared folder directly; a later install/uninstall sees it there and skips
+  ; the 444 MB extraction (the folder is version-named, so a new fixed version is installed beside).
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
-  File "/oname=$PLUGINSDIR\payload.7z" "${STAGE_DIR}\payload.7z"
   File "/oname=$PLUGINSDIR\7za.exe" "${STAGE_DIR}\7za.exe"
+  StrCpy $3 "skip"
+  ${IfNot} ${FileExists} "${WEBVIEW2_SHARED}\msedgewebview2.exe"
+    StrCpy $3 "install"
+  ${EndIf}
+  ${IfNot} ${FileExists} "${WEBVIEW2_SHARED}\${WEBVIEW2_VERSION}.manifest"
+    StrCpy $3 "install"
+  ${EndIf}
+  ${If} $3 == "install"
+    ${IfNot} ${FileExists} "$EXEDIR\${WEBVIEW2_PACKAGE}"
+      ${If} ${Silent}
+        SetErrorLevel 4
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "缺少 WebView2 运行时安装包：$\r$\n$EXEDIR\${WEBVIEW2_PACKAGE}$\r$\n请把它与安装包放在同一目录后重试。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+    DetailPrint "正在安装 WebView2 运行时 ${WEBVIEW2_VERSION}…"
+    CreateDirectory "${WEBVIEW2_SHARED}"
+    nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x "$EXEDIR\${WEBVIEW2_PACKAGE}" -o"${WEBVIEW2_SHARED}" -y -bso0 -bsp0'
+    Pop $2
+    ${If} $2 != 0
+      ${If} ${Silent}
+        SetErrorLevel 4
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "解压 WebView2 运行时失败（7z 退出码 $2）。请检查磁盘空间后重试。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+    ${IfNot} ${FileExists} "${WEBVIEW2_SHARED}\msedgewebview2.exe"
+      ${If} ${Silent}
+        SetErrorLevel 4
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "WebView2 运行时不完整：没有找到 ${WEBVIEW2_SHARED}\msedgewebview2.exe。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+  ${Else}
+    DetailPrint "已检测到 WebView2 Fixed Version ${WEBVIEW2_VERSION}，跳过安装。"
+  ${EndIf}
+
+  ; ---- app payload (one 7z archive without WebView2, unpacked with the bundled 7za) ----
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=$PLUGINSDIR\payload.7z" "${STAGE_DIR}\payload.7z"
 
   CreateDirectory "$INSTDIR"
   DetailPrint "正在解压…"
@@ -139,7 +192,65 @@ Section "LinkBots-win7" SecInstall
     Abort
   ${EndIf}
 
+  ; ---- factory payload (plugins / skills / profile template) into data\ during install ----
+  ; factory.7z's archive root is the data\ layout (profiles\linkbot\node_modules, skills, profile
+  ; files). Fresh install: extract straight into data\ and record the SHA-256 manifest. Upgrade:
+  ; extract to a temp folder and let seed-factory.mjs update factory files while keeping
+  ; user-modified ones (it compares against data\.factory-manifest.json). Startup copies nothing.
   CreateDirectory "$INSTDIR\data"
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=$PLUGINSDIR\factory.7z" "${STAGE_DIR}\factory.7z"
+  StrCpy $5 "fresh"
+  ${If} ${FileExists} "$INSTDIR\data\.factory-manifest.json"
+    StrCpy $5 "merge"
+  ${ElseIf} ${FileExists} "$INSTDIR\data\profiles\linkbot\node_modules\@kadaliao\dsh-bots\package.json"
+    StrCpy $5 "merge"
+  ${EndIf}
+  ${If} $5 == "fresh"
+    DetailPrint "正在解压出厂插件和技能到 data…"
+    nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x "$PLUGINSDIR\factory.7z" -o"$INSTDIR\data" -y -bso0 -bsp0'
+    Pop $4
+    ${If} $4 != 0
+      ${If} ${Silent}
+        SetErrorLevel 5
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "解压出厂插件/技能失败（7z 退出码 $4）。请检查磁盘空间后重试。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+    nsExec::ExecToLog '"$INSTDIR\app\runtime\node.exe" "$INSTDIR\app\install\seed-factory.mjs" record "$INSTDIR\app" "$INSTDIR\data"'
+    Pop $4
+    ${If} $4 != 0
+      ${If} ${Silent}
+        SetErrorLevel 5
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "校验出厂插件/技能失败（seed-factory 退出码 $4）。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+  ${Else}
+    DetailPrint "正在更新出厂插件和技能（保留用户修改）…"
+    nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x "$PLUGINSDIR\factory.7z" -o"$PLUGINSDIR\factory-new" -y -bso0 -bsp0'
+    Pop $4
+    ${If} $4 != 0
+      ${If} ${Silent}
+        SetErrorLevel 5
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "解压新出厂插件/技能失败（7z 退出码 $4）。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+    nsExec::ExecToLog '"$INSTDIR\app\runtime\node.exe" "$INSTDIR\app\install\seed-factory.mjs" merge "$INSTDIR\app" "$INSTDIR\data" "$PLUGINSDIR\factory-new"'
+    Pop $4
+    ${If} $4 != 0
+      ${If} ${Silent}
+        SetErrorLevel 5
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK "更新出厂插件/技能失败（seed-factory 退出码 $4）。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+  ${EndIf}
   CreateDirectory "$SMPROGRAMS"
   CreateShortCut "$SMPROGRAMS\LinkBots-win7.lnk" "$INSTDIR\app\LinkBots-win7.exe" "" "$INSTDIR\app\LinkBots.ico" 0
   CreateShortCut "$DESKTOP\LinkBots-win7.lnk" "$INSTDIR\app\LinkBots-win7.exe" "" "$INSTDIR\app\LinkBots.ico" 0
@@ -196,6 +307,8 @@ Section "Uninstall"
   Sleep 1500
   RMDir /r "$INSTDIR"
   RMDir /r "$APPDATA\LinkBots-win7"
+  ; The shared WebView2 Fixed Version runtime in %LOCALAPPDATA%\WebView2\<version> is left in place
+  ; (like a system runtime): the next install detects it and skips the 444 MB extraction.
   DeleteRegKey HKCU "Software\LinkBots-win7"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7"
 SectionEnd

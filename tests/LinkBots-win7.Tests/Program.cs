@@ -124,19 +124,28 @@ namespace LinkBotsWin7.Tests
                 "FindNodeExe falls back to node.exe on PATH");
             Check(ShellPaths.FindNodeExe(Path.Combine(temp, "emptyapp"), "") == null, "FindNodeExe returns null when there is none");
 
-            // WebView2 Fixed Version folder: beside the exe, or via the env override.
+            // WebView2 Fixed Version folder: env override > %LOCALAPPDATA%\WebView2\<version> > beside the exe.
+            var emptyLocal = Path.Combine(temp, "empty-localappdata");
             var wv = Path.Combine(appDir, "WebView2");
             Directory.CreateDirectory(wv);
             File.WriteAllText(Path.Combine(wv, "msedgewebview2.exe"), "");
-            Check(ShellPaths.FindWebView2Dir(appDir, n => null) == Path.GetFullPath(wv),
-                "FindWebView2Dir finds the bundled Fixed Version runtime");
-            Check(ShellPaths.FindWebView2Dir(Path.Combine(temp, "noapp"), n => null) == null,
+            Check(ShellPaths.FindWebView2Dir(appDir, n => null, emptyLocal) == Path.GetFullPath(wv),
+                "FindWebView2Dir finds the bundled Fixed Version runtime beside the exe");
+            Check(ShellPaths.FindWebView2Dir(Path.Combine(temp, "noapp"), n => null, emptyLocal) == null,
                 "FindWebView2Dir returns null when there is no runtime");
+            var sharedLocal = Path.Combine(temp, "localappdata");
+            var sharedWv = Path.Combine(sharedLocal, "WebView2", "109.0.1518.78");
+            Directory.CreateDirectory(sharedWv);
+            File.WriteAllText(Path.Combine(sharedWv, "msedgewebview2.exe"), "");
+            Check(ShellPaths.FindWebView2Dir(Path.Combine(temp, "noapp"), n => null, sharedLocal) == Path.GetFullPath(sharedWv),
+                "FindWebView2Dir finds the shared %LOCALAPPDATA%\\WebView2\\109.0.1518.78 runtime");
+            Check(ShellPaths.FindWebView2Dir(appDir, n => n == "LOCALAPPDATA" ? sharedLocal : null) == Path.GetFullPath(sharedWv),
+                "FindWebView2Dir prefers the shared %LOCALAPPDATA% runtime over the bundled copy");
             var wvOverride = Path.Combine(temp, "wv-override");
             Directory.CreateDirectory(wvOverride);
             File.WriteAllText(Path.Combine(wvOverride, "msedgewebview2.exe"), "");
-            Check(ShellPaths.FindWebView2Dir(Path.Combine(temp, "noapp"), n => n == "LINKBOTS_WIN7_WEBVIEW2_DIR" ? wvOverride : null) == Path.GetFullPath(wvOverride),
-                "FindWebView2Dir honours LINKBOTS_WIN7_WEBVIEW2_DIR");
+            Check(ShellPaths.FindWebView2Dir(Path.Combine(temp, "noapp"), n => n == "LINKBOTS_WIN7_WEBVIEW2_DIR" ? wvOverride : null, sharedLocal) == Path.GetFullPath(wvOverride),
+                "FindWebView2Dir honours LINKBOTS_WIN7_WEBVIEW2_DIR over the shared copy");
 
             // ---- DshHost argument building (no ArgumentList in .NET Framework) ----
             Check(DshHost.QuoteArgument("plain") == "plain", "QuoteArgument leaves a plain argument alone");
@@ -203,7 +212,28 @@ namespace LinkBotsWin7.Tests
                 "FactorySeed.Copy puts factory plugins into the profile node_modules");
             Check(File.Exists(Path.Combine(home2, "skills", "demo-skill", "SKILL.md")),
                 "FactorySeed.Copy puts factory skills into dshHome\\skills");
+            // An upgrade refreshes factory plugins in an existing profile (newer dsh-bots would never
+            // load otherwise) while leaving an edited skill file alone.
+            var profilePlugin = Path.Combine(home2, "profiles", "linkbot", "node_modules", "demo-plugin", "package.json");
+            var profileSkill = Path.Combine(home2, "skills", "demo-skill", "SKILL.md");
+            File.WriteAllText(profilePlugin, "{\"old\":true}");
+            File.WriteAllText(profileSkill, "# edited");
+            File.WriteAllText(Path.Combine(appDir, "factory", "plugins", "demo-plugin", "new.txt"), "new");
+            Check(FactorySeed.Copy(appDir, home2), "FactorySeed.Copy runs again on an existing profile");
+            Check(File.ReadAllText(profilePlugin) == "{}", "FactorySeed.Copy overwrites factory plugin files on upgrade");
+            Check(File.Exists(Path.Combine(home2, "profiles", "linkbot", "node_modules", "demo-plugin", "new.txt")),
+                "FactorySeed.Copy adds new factory plugin files to an existing profile");
+            Check(File.ReadAllText(profileSkill) == "# edited", "FactorySeed.Copy leaves an edited factory skill alone");
             Check(!FactorySeed.Present(Path.Combine(temp, "noapp")), "FactorySeed.Present is false without a factory folder");
+            var seedHome = Path.Combine(temp, "dshhome-seed");
+            Directory.CreateDirectory(seedHome);
+            Check(!FactorySeed.Seeded(seedHome), "FactorySeed.Seeded is false in a home without a factory manifest");
+            FactorySeed.MarkSeeded(seedHome);
+            Check(FactorySeed.Seeded(seedHome), "FactorySeed.Seeded sees the portable seeding marker");
+            var installedHome = Path.Combine(temp, "dshhome-installed");
+            Directory.CreateDirectory(installedHome);
+            File.WriteAllText(Path.Combine(installedHome, ".factory-manifest.json"), "{}");
+            Check(FactorySeed.Seeded(installedHome), "FactorySeed.Seeded sees the installer's .factory-manifest.json");
 
             // ---- ShellPaths.FirstEnv ----
             var envMap = new Dictionary<string, string>
@@ -230,6 +260,10 @@ namespace LinkBotsWin7.Tests
             Check(init.Contains("Promise.withResolvers"), "InitScript defines Promise.withResolvers");
             Check(init.Contains("AbortSignal.any"), "InitScript defines AbortSignal.any");
             Check(init.Contains("dshDesktop"), "InitScript sets the dshDesktop marker");
+            Check(init.Contains("__DSH_DIRECTORY_PICKER__"), "InitScript installs the desktop folder-picker bridge");
+            Check(init.Contains("data-dsh-bots-panel") && init.Contains("[data-sidebar-collapsed]"),
+                "InitScript has the Bots startup / sidebar fold fallback");
+            Check(init.Contains("__linkbotCss109"), "InitScript installs the Chromium 109 CSS fallback");
             Check(PageInjection.HideOfficialEntriesScript.Contains("dsw-icon-user-outline-medium")
                 && PageInjection.HideOfficialEntriesScript.Contains("dsw-icon-paper-plane-outline-medium"),
                 "PageInjection hides the sign-in and feedback menu items by icon");

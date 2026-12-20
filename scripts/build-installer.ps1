@@ -10,8 +10,12 @@
 #   dist\deps\NDP451-KB2858728-x86-x64-AllOS-ENU.exe  the .NET Framework 4.5 offline installer
 #   ../../assets/LinkBots.ico
 #
-# Output: dist\LinkBots-win7-Setup.exe (per-user install, default %LOCALAPPDATA%\LinkBots-win7;
-# app\ + data\; /S silent install and /S silent uninstall).
+# Output (dist\): LinkBots-win7-Setup.exe + NDP451-KB2858728-x86-x64-AllOS-ENU.exe (standalone .NET
+# 4.5.1 offline installer) + WebView2-Fixed-109.0.1518.78.7z (standalone WebView2 runtime archive).
+# The Setup no longer embeds either prerequisite: it runs the .NET installer from beside itself only
+# when NDP\v4\Full Release < 378389, and extracts the WebView2 archive into
+# %LOCALAPPDATA%\WebView2\109.0.1518.78 only when that folder is missing. Per-user install, default
+# %LOCALAPPDATA%\LinkBots-win7; app\ + data\; /S silent install and /S silent uninstall.
 param(
   [string]$AppDir = '',
   [string]$NdpExe = '',
@@ -58,6 +62,15 @@ Write-Host "ndp45:   $NdpExe"
 Write-Host "7za:      $SevenZip"
 Write-Host "makensis: $Makensis"
 
+# Factory package (7z, archive root = data\): plugins + skills + profile template, with its
+# SHA-256 manifest and the install-time seed script under app\install\. The installer unpacks it
+# into data\ during install; startup no longer copies factory content.
+$stagePath = Split-Path -Parent $AppDir
+$factoryPkg = Join-Path $stagePath 'factory.7z'
+$factoryNode = Join-Path $AppDir 'runtime\node.exe'
+& $factoryNode (Join-Path $PSScriptRoot 'build-factory-package.mjs') $AppDir $factoryPkg $SevenZip
+if ($LASTEXITCODE -ne 0) { throw "build-factory-package failed: $LASTEXITCODE" }
+
 # Verify the staged runtime still carries every Win7-patched dsh-win7 piece before packing.
 & (Join-Path $PSScriptRoot 'verify-runtime.ps1') -AppDir $AppDir
 if ($LASTEXITCODE -ne 0) { throw "runtime verification failed: $LASTEXITCODE" }
@@ -65,19 +78,51 @@ if ($LASTEXITCODE -ne 0) { throw "runtime verification failed: $LASTEXITCODE" }
 # No debug symbols in the installer.
 Get-ChildItem -LiteralPath $AppDir -Recurse -File -Filter *.pdb -ErrorAction SilentlyContinue | Remove-Item -Force
 
+$outDir = Split-Path -Parent $OutFile
 $stage = Join-Path $root 'dist\stage'
 $payload = Join-Path $stage 'payload.7z'
 if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Force }
-Write-Host 'packing payload.7z ...'
+Write-Host 'packing payload.7z (without app\WebView2) ...'
 # Pack the app\ folder itself (archive root = app\...), so the installer's
-# `7za x payload.7z -o"$INSTDIR"` yields $INSTDIR\app\LinkBots-win7.exe.
-$pack = Start-Process -FilePath $SevenZip -ArgumentList @('a', '-t7z', '-mx=5', "`"$payload`"", 'app', '-bsp0', '-bso0') -WorkingDirectory $stage -Wait -PassThru -NoNewWindow
+# `7za x payload.7z -o"$INSTDIR"` yields $INSTDIR\app\LinkBots-win7.exe. WebView2 is a standalone
+# package extracted to %LOCALAPPDATA%\WebView2\<version> by the installer.
+$pack = Start-Process -FilePath $SevenZip -ArgumentList @('a', '-t7z', '-mx=5', "`"$payload`"", 'app', '-xr!WebView2', '-bsp0', '-bso0') -WorkingDirectory $stage -Wait -PassThru -NoNewWindow
 if ($pack.ExitCode -ne 0) { throw "7za payload failed: $($pack.ExitCode)" }
 Copy-Item -LiteralPath $SevenZip -Destination (Join-Path $stage '7za.exe') -Force
 
-& $Makensis "/DSTAGE_DIR=$stage" "/DOUT_FILE=$OutFile" "/DICON_FILE=$IconFile" "/DNDP_FILE=$NdpExe" (Join-Path $root 'installer\LinkBots-win7.nsi')
+# Standalone WebView2 Fixed Version 109 runtime package (archive root = the runtime files).
+$wvSrc = Join-Path $AppDir 'WebView2'
+$wvPkg = Join-Path $outDir 'WebView2-Fixed-109.0.1518.78.7z'
+if (-not (Test-Path -LiteralPath (Join-Path $wvSrc 'msedgewebview2.exe'))) { throw "missing WebView2 runtime: $wvSrc" }
+if (Test-Path -LiteralPath $wvPkg) { Remove-Item -LiteralPath $wvPkg -Force }
+Write-Host 'packing WebView2-Fixed-109.0.1518.78.7z ...'
+$wvPack = Start-Process -FilePath $SevenZip -ArgumentList @('a', '-t7z', '-mx=5', "`"$wvPkg`"", '*', '-bsp0', '-bso0') -WorkingDirectory $wvSrc -Wait -PassThru -NoNewWindow
+if ($wvPack.ExitCode -ne 0) { throw "7za WebView2 package failed: $($wvPack.ExitCode)" }
+
+# Standalone .NET Framework 4.5.1 offline installer beside the Setup exe.
+$ndpOut = Join-Path $outDir 'NDP451-KB2858728-x86-x64-AllOS-ENU.exe'
+if ([System.IO.Path]::GetFullPath($NdpExe) -ne [System.IO.Path]::GetFullPath($ndpOut)) {
+  Copy-Item -LiteralPath $NdpExe -Destination $ndpOut -Force
+}
+
+& $Makensis "/DSTAGE_DIR=$stage" "/DOUT_FILE=$OutFile" "/DICON_FILE=$IconFile" (Join-Path $root 'installer\LinkBots-win7.nsi')
 if ($LASTEXITCODE -ne 0) { throw "makensis failed: $LASTEXITCODE" }
 
-$built = Get-Item -LiteralPath $OutFile
-$sha = (Get-FileHash -LiteralPath $OutFile -Algorithm SHA256).Hash.ToLowerInvariant()
-Write-Host "installer -> $OutFile ($($built.Length) bytes, sha256 $sha)"
+# Record build provenance beside the installer outputs: which dsh-bots origin/main commit went in
+# (the same file also ships inside the payload at app\factory\plugins\@kadaliao\dsh-bots).
+$botsBuildSrc = Join-Path $AppDir 'factory\plugins\@kadaliao\dsh-bots\dsh-bots-build.json'
+$botsBuild = $null
+if (Test-Path -LiteralPath $botsBuildSrc) { $botsBuild = Get-Content -LiteralPath $botsBuildSrc -Raw | ConvertFrom-Json }
+$buildInfo = [ordered]@{
+  builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+  dshBots = $botsBuild
+  outputs = @()
+}
+foreach ($f in @($OutFile, $ndpOut, $wvPkg)) {
+  $item = Get-Item -LiteralPath $f
+  $sha = (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()
+  $buildInfo.outputs += [ordered]@{ file = $item.Name; bytes = $item.Length; sha256 = $sha }
+  Write-Host "output -> $f ($($item.Length) bytes, sha256 $sha)"
+}
+$buildInfo | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outDir 'build-info.json') -Encoding UTF8
+Write-Host "build info -> $(Join-Path $outDir 'build-info.json') (dsh-bots $($botsBuild.commit))"

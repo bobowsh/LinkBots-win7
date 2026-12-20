@@ -18,10 +18,12 @@ namespace LinkBotsWin7
         private static readonly string PolyfillText = Read("polyfill.js");
         private static readonly string CssFallbackText = Read("css-fallback.js");
         private static readonly string DesktopMarkerText = Read("desktop-marker.js");
+        private static readonly string DirectoryPickerText = Read("directory-picker.js");
         private static readonly string HideOfficialEntriesText = Read("hide-official-entries.js");
         private static readonly string FrameText = Read("frame.js");
         private static readonly string BootBridgeText = Read("boot-bridge.js");
         private static readonly string BootChromeText = Read("boot-chrome.js");
+        private static readonly string BotsStartupText = Read("bots-startup.js");
 
         private static string Read(string name)
         {
@@ -62,6 +64,14 @@ namespace LinkBotsWin7
         public static string DesktopMarkerScript { get { return DesktopMarkerText; } }
 
         /// <summary>
+        /// The desktop folder-picker bridge (globalThis.__DSH_DIRECTORY_PICKER__.pick()): DSH 0.3.0's
+        /// native directory picker and dsh-bots' "选择文件夹…" (LegacyImportModal / add project / add skill
+        /// from a folder) call it when present. MainForm opens the WinForms FolderBrowserDialog and posts
+        /// the chosen path (or null on cancel) back as a web message.
+        /// </summary>
+        public static string DirectoryPickerScript { get { return DirectoryPickerText; } }
+
+        /// <summary>
         /// Hide DeepSeek's own entries in the sidebar account menu: "Sign in / 登录" (user icon) and
         /// "Feedback / 意见反馈" (paper-plane icon); "Settings / 设置" stays. The menu items are created
         /// each time the menu opens, so a persistent stylesheet keyed on the menu primitive's stable
@@ -93,6 +103,14 @@ namespace LinkBotsWin7
         /// </summary>
         public static string BootChromeScript { get { return BootChromeText; } }
 
+        /// <summary>
+        /// Startup view: open the Bots view if the page lands on the default home (same fallback as
+        /// LinkBotsCs' BotsStartupScript) and fold Harness's left sidebar away when the Bots view is
+        /// showing at startup — dsh-bots' own foldSidebar only fires on the panel transition, which the
+        /// automatic start-up entry can beat, leaving the sidebar expanded beside the Bots panel.
+        /// </summary>
+        public static string BotsStartupScript { get { return BotsStartupText; } }
+
         /// <summary>All the page scripts, in order. The Chromium 109 polyfills go first so the page's own scripts see them.</summary>
         public static string InitScript
         {
@@ -101,10 +119,12 @@ namespace LinkBotsWin7
                 return PolyfillText.TrimEnd() + "\n"
                     + CssFallbackText.TrimEnd() + "\n"
                     + DesktopMarkerText.TrimEnd() + "\n"
+                    + DirectoryPickerText.TrimEnd() + "\n"
                     + HideOfficialEntriesText.TrimEnd() + "\n"
                     + FrameText.TrimEnd() + "\n"
                     + BootBridgeText.TrimEnd() + "\n"
-                    + BootChromeText.TrimEnd();
+                    + BootChromeText.TrimEnd() + "\n"
+                    + BotsStartupText.TrimEnd();
             }
         }
     }

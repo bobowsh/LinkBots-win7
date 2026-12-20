@@ -60,10 +60,12 @@
     <EmbeddedResource Include="inject\polyfill.js" LogicalName="LinkBotsWin7.inject.polyfill.js" />
     <EmbeddedResource Include="inject\css-fallback.js" LogicalName="LinkBotsWin7.inject.css-fallback.js" />
     <EmbeddedResource Include="inject\desktop-marker.js" LogicalName="LinkBotsWin7.inject.desktop-marker.js" />
+    <EmbeddedResource Include="inject\directory-picker.js" LogicalName="LinkBotsWin7.inject.directory-picker.js" />
     <EmbeddedResource Include="inject\hide-official-entries.js" LogicalName="LinkBotsWin7.inject.hide-official-entries.js" />
     <EmbeddedResource Include="inject\frame.js" LogicalName="LinkBotsWin7.inject.frame.js" />
     <EmbeddedResource Include="inject\boot-bridge.js" LogicalName="LinkBotsWin7.inject.boot-bridge.js" />
     <EmbeddedResource Include="inject\boot-chrome.js" LogicalName="LinkBotsWin7.inject.boot-chrome.js" />
+    <EmbeddedResource Include="inject\bots-startup.js" LogicalName="LinkBotsWin7.inject.bots-startup.js" />
   </ItemGroup>
 
   <ItemGroup>

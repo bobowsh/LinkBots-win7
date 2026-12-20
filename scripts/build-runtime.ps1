@@ -13,7 +13,12 @@ param(
   [string]$FactorySourceDir = 'D:\LinkBots-cs\app',
   # dsh-weknora-library is a link to its dev checkout in LinkBotsCs; copy what the package ships.
   [string]$WeKnoraSourceDir = 'E:\dsbot-work\dsh-plugins-dev\dsh-weknora-library',
+  # dsh-bots: the latest main (includes #141 folder picker, #138/#139/#142/#146/#147/#148) plus the
+  # local lib/templates.mjs expert templates. Copied over the older copy in the LinkBotsCs factory.
+  [string]$DshBotsSourceDir = 'E:\dsbot-work\dsh-bots',
+  [string]$DshBotsRef = 'origin/main',
   [string]$DshWin7Out = 'E:\dsbot-work\dsh-win7-git\out',
+  [string]$SevenZip = '',
   [string]$OutDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -66,6 +71,68 @@ if ($WeKnoraSourceDir -and (Test-Path -LiteralPath $WeKnoraSourceDir)) {
   $wk = Start-Process -FilePath 'robocopy' -ArgumentList @("`"$WeKnoraSourceDir`"", "`"$wkDst`"", '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1', '/XD', '.git', '.worktrees', 'node_modules', '.npm-cache', '/XF', '*.pdb') -Wait -PassThru -NoNewWindow
   if ($wk.ExitCode -ge 8) { throw "robocopy failed ($($wk.ExitCode)): dsh-weknora-library" }
 }
+# dsh-bots: ALWAYS package the latest origin/main (all merged PRs) from the dsh-bots repo, never a
+# stale copy from the LinkBotsCs factory. The ref is extracted with `git archive` (the working tree
+# is left alone), the local expert templates (untracked lib/templates.mjs) are overlaid, the
+# Chromium 109 client patch is applied below, and the commit sha is recorded in the package and in
+# dist\build-info.json. A blocked `git fetch` falls back to the existing origin/main ref and says so.
+if ($DshBotsSourceDir -and (Test-Path -LiteralPath $DshBotsSourceDir)) {
+  $dbDst = Join-Path $OutDir 'factory\plugins\@kadaliao\dsh-bots'
+  if (Test-Path -LiteralPath $dbDst) { Remove-Item -LiteralPath $dbDst -Recurse -Force }
+  New-Item -ItemType Directory -Path $dbDst -Force | Out-Null
+  $dbRef = $DshBotsRef
+  $dbCommit = ''
+  $dbFetched = $false
+  $dbRepoUrl = ''
+  $dbSrc = $DshBotsSourceDir
+  $dbTmp = ''
+  if (Test-Path -LiteralPath (Join-Path $DshBotsSourceDir '.git')) {
+    $dbRepoUrl = (& git -C $DshBotsSourceDir remote get-url origin 2>$null | Select-Object -First 1)
+    if ($dbRef -like 'origin/*') {
+      $oldPrompt = $env:GIT_TERMINAL_PROMPT
+      $env:GIT_TERMINAL_PROMPT = '0'
+      $fetchArgs = @('-C', "`"$DshBotsSourceDir`"", '-c', 'http.sslBackend=openssl', '-c', 'http.sslCAInfo=c:/Program Files/Git/mingw64/ssl/certs/ca-bundle.crt', '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=8', 'fetch', 'origin', 'main', '--quiet')
+      $fp = Start-Process -FilePath 'git' -ArgumentList $fetchArgs -PassThru -WindowStyle Hidden
+      if (-not $fp.WaitForExit(30000)) { try { $fp.Kill() } catch { }; Write-Host 'warning: git fetch origin main timed out; using the existing origin/main ref' }
+      else { $dbFetched = ($fp.ExitCode -eq 0); if (-not $dbFetched) { Write-Host 'warning: git fetch origin main failed; using the existing origin/main ref' } }
+      $env:GIT_TERMINAL_PROMPT = $oldPrompt
+    }
+    $dbCommit = (& git -C $DshBotsSourceDir rev-parse --verify $dbRef 2>$null | Select-Object -First 1)
+    if (-not $dbCommit -or $dbCommit -notmatch '^[0-9a-f]{40}$') { throw "cannot resolve $dbRef in $DshBotsSourceDir (got '$dbCommit')" }
+    $dbTmp = Join-Path ([System.IO.Path]::GetTempPath()) ('dsh-bots-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dbTmp -Force | Out-Null
+    $zip = Join-Path $dbTmp 'src.zip'
+    & git -C $DshBotsSourceDir archive --format=zip "--output=$zip" $dbCommit
+    if ($LASTEXITCODE -ne 0) { throw "git archive $dbCommit failed: $LASTEXITCODE" }
+    Expand-Archive -LiteralPath $zip -DestinationPath $dbTmp -Force
+    Remove-Item -LiteralPath $zip -Force
+    $dbSrc = $dbTmp
+  }
+  $db = Start-Process -FilePath 'robocopy' -ArgumentList @("`"$dbSrc`"", "`"$dbDst`"", '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1', '/XD', '.git', 'test', 'tmp', 'acl-recovery-out', 'node_modules', '.worktrees', '.github', 'docs', 'mobile', 'relay', 'scripts', '/XF', '*.log', '*.7z', '*.7z.001', '*.7z.002', 'API.md', '.gitignore') -Wait -PassThru -NoNewWindow
+  if ($db.ExitCode -ge 8) { throw "robocopy failed ($($db.ExitCode)): dsh-bots" }
+  if ($dbTmp) { Remove-Item -LiteralPath $dbTmp -Recurse -Force -ErrorAction SilentlyContinue }
+  # Local expert templates (untracked in the dsh-bots repo): always overlay from the working tree.
+  $tplSrc = Join-Path $DshBotsSourceDir 'lib\templates.mjs'
+  if (Test-Path -LiteralPath $tplSrc) {
+    Copy-Item -LiteralPath $tplSrc -Destination (Join-Path $dbDst 'lib\templates.mjs') -Force
+  }
+  if (-not (Test-Path -LiteralPath (Join-Path $dbDst 'lib\templates.mjs'))) { throw 'dsh-bots: missing local expert templates lib\templates.mjs' }
+  $tplSha = (Get-FileHash -LiteralPath (Join-Path $dbDst 'lib\templates.mjs') -Algorithm SHA256).Hash.ToLowerInvariant()
+  $pkg = Get-Content -LiteralPath (Join-Path $dbDst 'package.json') -Raw | ConvertFrom-Json
+  $bInfo = [ordered]@{
+    repo = $dbRepoUrl
+    ref = $dbRef
+    commit = $(if ($dbCommit) { $dbCommit } else { 'unknown' })
+    fetched = $dbFetched
+    version = $pkg.version
+    localTemplates = 'lib/templates.mjs'
+    localTemplatesSha256 = $tplSha
+    chromium109Patch = 'scripts/patch-dsh-bots-client.mjs'
+    packagedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+  }
+  $bInfo | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dbDst 'dsh-bots-build.json') -Encoding UTF8
+  Write-Host "dsh-bots: $dbRef $dbCommit (version $($pkg.version), fetched=$dbFetched, templates sha256 $($tplSha.Substring(0,12))...)"
+}
 # dsh-bots 0.27.3 colours its UI with CSS color-mix() (Chromium 111+); WebView2 Fixed 109 drops
 # those declarations (transparent avatars, missing tints), so patch the bundled client bundle.
 $dshBotsDir = Join-Path $OutDir 'factory\plugins\@kadaliao\dsh-bots'
@@ -79,6 +146,18 @@ Set-Content -Path (Join-Path $OutDir 'officecli\bin\officecli.cmd') -Value $cmd 
 
 # No debug symbols in the shipped tree.
 Get-ChildItem $OutDir -Recurse -File -Filter *.pdb -ErrorAction SilentlyContinue | Remove-Item -Force
+
+# Factory package for the installer: app\factory plugins/skills + profile template in one 7z
+# (archive root = data\), its SHA-256 manifest + seed script under app\install\.
+if (-not $SevenZip) {
+  $SevenZip = @('D:\LinkBots\app\resources\tools\7za.exe', (Join-Path $root 'tools\7za.exe'), 'C:\Program Files\7-Zip\7z.exe') | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if (-not $SevenZip) { $cmd = Get-Command 7za.exe -ErrorAction SilentlyContinue; if ($cmd) { $SevenZip = $cmd.Source } }
+}
+if (-not $SevenZip -or -not (Test-Path -LiteralPath $SevenZip)) { throw '7za.exe not found for the factory package (pass -SevenZip).' }
+$factoryPkg = Join-Path (Split-Path -Parent $OutDir) 'factory.7z'
+$stageNodeForFactory = Join-Path $OutDir 'runtime\node.exe'
+& $stageNodeForFactory (Join-Path $root 'scripts\build-factory-package.mjs') $OutDir $factoryPkg $SevenZip
+if ($LASTEXITCODE -ne 0) { throw "build-factory-package failed: $LASTEXITCODE" }
 
 Write-Host "staged -> $OutDir"
 & (Join-Path $PSScriptRoot 'verify-runtime.ps1') -AppDir $OutDir -DshWin7AppDir $DshWin7AppDir -DshWin7Out $DshWin7Out

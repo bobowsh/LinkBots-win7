@@ -177,6 +177,94 @@ check(cssChecks.noPct.includes('rgba(128, 128, 128, 1)'), 'css fallback: missing
 check(cssChecks.unknownTint.includes('rgba(127, 127, 127, 0.1)'), 'css fallback: unknown var mixed with transparent gets a neutral tint')
 check(cssChecks.untouched === 'body { color: var(--dsw-alias-label-primary); }', 'css fallback: leaves CSS without color functions untouched')
 
+// ---- Bots startup view: open Bots and fold the left sidebar (Chromium 109 / dsh-bots #104) ------
+const botsStartup = readFileSync(join(injectDir, 'bots-startup.js'), 'utf8')
+function runBotsStartup(scenario) {
+  let now = 0
+  const timers = []
+  const clicks = { bots: 0, toggle: 0 }
+  const listeners = {}
+  const mk = (name, opts = {}) => ({
+    attrs: opts.attrs || {}, clicked: 0, className: opts.className || '',
+    getAttribute(n) { return this.attrs[n] === undefined ? null : this.attrs[n] },
+    click() { this.clicked++; if (opts.onClick) opts.onClick() },
+  })
+  const state = { panel: scenario.panel, botsPanel: scenario.botsPanel, collapsed: scenario.collapsed }
+  const botsBtn = mk('bots', { attrs: { 'aria-label': 'Bots' }, onClick: () => { clicks.bots++; if (scenario.onBotsClick) scenario.onBotsClick(state) } })
+  const toggle = mk('toggle', { attrs: { 'aria-label': '收起侧边栏' }, onClick: () => { clicks.toggle++; state.collapsed = true } })
+  const doc = {
+    addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn) },
+    querySelector(sel) {
+      if (sel === 'button[aria-label="Bots"]') return botsBtn
+      if (sel === '[data-global-panel]') return state.panel ? {} : null
+      if (sel === '[data-sidebar-collapsed]') return state.collapsed ? {} : null
+      if (sel === '[data-dsh-bots-panel], .dshb') return state.botsPanel ? {} : null
+      return null
+    },
+    querySelectorAll(sel) { return sel === 'button' ? [toggle, botsBtn] : [] },
+  }
+  const ctx = {
+    location: { hostname: '127.0.0.1' },
+    document: doc,
+    Date: { now: () => now },
+    setTimeout(fn, ms) { timers.push({ at: now + (ms || 0), fn }) },
+  }
+  vm.runInNewContext(botsStartup, ctx)
+  if (scenario.userTouches) for (const fn of (listeners.pointerdown || [])) fn()
+  for (let guard = 0; guard < 200 && timers.length; guard++) {
+    timers.sort((a, b) => a.at - b.at)
+    const t = timers.shift()
+    now = Math.max(now, t.at)
+    t.fn()
+  }
+  return { state, clicks, toggleClicks: toggle.clicked, botsClicks: botsBtn.clicked }
+}
+// (a) Bots view already showing at startup, sidebar expanded -> click the collapse toggle once.
+const a = runBotsStartup({ panel: true, botsPanel: true, collapsed: false })
+check(a.toggleClicks === 1 && a.botsClicks === 0, 'bots-startup folds the sidebar when the Bots view is already showing')
+// (b) default home at startup -> click the Bots entry; the plugin folds the sidebar on the transition.
+const b = runBotsStartup({ panel: false, botsPanel: false, collapsed: false, onBotsClick: (s) => { s.panel = true; s.botsPanel = true; s.collapsed = true } })
+check(b.botsClicks === 1 && b.toggleClicks === 0, 'bots-startup clicks the Bots entry when no panel is shown')
+// (c) a person already using the page -> leave everything alone.
+const c = runBotsStartup({ panel: true, botsPanel: true, collapsed: false, userTouches: true })
+check(c.toggleClicks === 0 && c.botsClicks === 0, 'bots-startup stops when the person already touched the page')
+// (d) another panel is showing -> leave the sidebar alone.
+const d = runBotsStartup({ panel: true, botsPanel: false, collapsed: false })
+check(d.toggleClicks === 0 && d.botsClicks === 0, 'bots-startup leaves a non-Bots panel and its sidebar alone')
+
+// ---- Desktop folder-picker bridge (dsh-bots #141 / DSH native directory picker) -----------------
+const directoryPicker = readFileSync(join(injectDir, 'directory-picker.js'), 'utf8')
+const pickMsgs = []
+const pickListeners = []
+const pickWindow = {
+  chrome: {
+    webview: {
+      postMessage(s) { pickMsgs.push(JSON.parse(s)) },
+      addEventListener(type, fn) { if (type === 'message') pickListeners.push(fn) },
+    },
+  },
+}
+vm.runInNewContext(directoryPicker, { window: pickWindow, location: { hostname: '127.0.0.1' }, Map, Promise })
+check(typeof (pickWindow.__DSH_DIRECTORY_PICKER__ && pickWindow.__DSH_DIRECTORY_PICKER__.pick) === 'function',
+  'directory-picker installs window.__DSH_DIRECTORY_PICKER__.pick')
+const pick1 = pickWindow.__DSH_DIRECTORY_PICKER__.pick()
+check(pickMsgs.length === 1 && pickMsgs[0].source === 'linkbot-directory-picker' && typeof pickMsgs[0].id === 'number',
+  'directory-picker posts a pick request to the shell')
+for (const fn of pickListeners) fn({ data: { source: 'linkbot-directory-picker', id: pickMsgs[0].id, path: 'D:\\LinkBots\\data' } })
+check((await pick1) === 'D:\\LinkBots\\data', 'directory-picker resolves the chosen folder')
+const pick2 = pickWindow.__DSH_DIRECTORY_PICKER__.pick()
+for (const fn of pickListeners) fn({ data: { source: 'linkbot-directory-picker', id: pickMsgs[1].id, path: null } })
+check((await pick2) === null, 'directory-picker resolves null when the dialog is cancelled')
+const pick3 = pickWindow.__DSH_DIRECTORY_PICKER__.pick()
+for (const fn of pickListeners) fn({ data: { source: 'linkbot-directory-picker', id: pickMsgs[2].id, error: 'boom' } })
+let pick3Error = ''
+try { await pick3 } catch (e) { pick3Error = e.message }
+check(pick3Error === 'boom', 'directory-picker rejects when the shell reports an error')
+const preExisting = { pick() { return Promise.resolve('x') } }
+const pickWindow2 = { __DSH_DIRECTORY_PICKER__: preExisting }
+vm.runInNewContext(directoryPicker, { window: pickWindow2, location: { hostname: '127.0.0.1' }, Map, Promise })
+check(pickWindow2.__DSH_DIRECTORY_PICKER__ === preExisting, 'directory-picker leaves an existing bridge alone')
+
 // The desktop marker adds the empty dshDesktop object only when absent.
 const marker = readFileSync(join(injectDir, 'desktop-marker.js'), 'utf8')
 const win = {}

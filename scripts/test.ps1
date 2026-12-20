@@ -39,4 +39,8 @@ Write-Host '== inject JS behaviour =='
 & $Node (Join-Path $root 'tests\inject.test.mjs')
 if ($LASTEXITCODE -ne 0) { throw "inject JS tests failed: $LASTEXITCODE" }
 
+Write-Host '== factory seed (installer-time 7z seeding) =='
+& $Node (Join-Path $root 'tests\factory-seed.test.mjs')
+if ($LASTEXITCODE -ne 0) { throw "factory seed tests failed: $LASTEXITCODE" }
+
 Write-Host 'all tests passed'
