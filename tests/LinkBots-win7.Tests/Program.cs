@@ -294,6 +294,7 @@ namespace LinkBotsWin7.Tests
             Check(init.Contains("data-dsh-bots-panel") && init.Contains("[data-sidebar-collapsed]"),
                 "InitScript has the Bots startup / sidebar fold fallback");
             Check(init.Contains("__linkbotCss109"), "InitScript installs the Chromium 109 CSS fallback");
+            Check(init.Contains("__linkbot-loading-screen"), "InitScript restyles the DSH loading screen");
             Check(PageInjection.HideOfficialEntriesScript.Contains("dsw-icon-user-outline-medium")
                 && PageInjection.HideOfficialEntriesScript.Contains("dsw-icon-paper-plane-outline-medium"),
                 "PageInjection hides the sign-in and feedback menu items by icon");

@@ -24,6 +24,7 @@ namespace LinkBotsWin7
         private static readonly string BootBridgeText = Read("boot-bridge.js");
         private static readonly string BootChromeText = Read("boot-chrome.js");
         private static readonly string BotsStartupText = Read("bots-startup.js");
+        private static readonly string LoadingScreenText = Read("loading-screen.js");
 
         private static string Read(string name)
         {
@@ -111,6 +112,9 @@ namespace LinkBotsWin7
         /// </summary>
         public static string BotsStartupScript { get { return BotsStartupText; } }
 
+        /// <summary>Restyle DSH's own "正在加载设置…" splash to match the shell boot page (dark, centered, LB mark + bar).</summary>
+        public static string LoadingScreenScript { get { return LoadingScreenText; } }
+
         /// <summary>All the page scripts, in order. The Chromium 109 polyfills go first so the page's own scripts see them.</summary>
         public static string InitScript
         {
@@ -124,7 +128,8 @@ namespace LinkBotsWin7
                     + FrameText.TrimEnd() + "\n"
                     + BootBridgeText.TrimEnd() + "\n"
                     + BootChromeText.TrimEnd() + "\n"
-                    + BotsStartupText.TrimEnd();
+                    + BotsStartupText.TrimEnd() + "\n"
+                    + LoadingScreenText.TrimEnd();
             }
         }
     }
