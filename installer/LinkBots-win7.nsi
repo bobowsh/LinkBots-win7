@@ -1,0 +1,190 @@
+﻿; LinkBots-win7 NSIS installer.
+;
+; Installs the WinForms shell (net45) + the DSH 0.3.0-rc.3 runtime patched by dsh-win7
+; (Win7-patched node.exe, win7-runtime-overlay, primary-runtime, pwsh) + WebView2 Fixed Version
+; 109.0.1518.78 + the LinkBots factory payload. Layout: install root <root>, with
+;   <root>\app  - LinkBots-win7.exe and its files (runtime\, WebView2\, factory\, officecli\, boot\)
+;   <root>\data - the DSH home (the shell's default DSH_HOME)
+;
+; Prerequisite: .NET Framework 4.5 (not preinstalled on Windows 7; Release >= 378389 under
+; HKLM\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full). When missing, the bundled offline
+; installer NDP451-KB2858728-x86-x64-AllOS-ENU.exe runs silently (/q /norestart). Installing it
+; needs administrator rights: run this setup elevated (or from an administrator account) on a
+; machine without .NET 4.5+.
+;
+; The payload travels as ONE 7z archive (built by scripts\build-installer.ps1) and is unpacked with
+; the bundled 7za.exe: NSIS extracting tens of thousands of small files one by one is very slow,
+; while one 7z archive is a single copy plus a fast multi-threaded unpack.
+;
+; Staged by the build script:
+;   <stage>\payload.7z   -> $PLUGINSDIR\payload.7z   (the whole install tree: app\...)
+;   <stage>\7za.exe      -> $PLUGINSDIR\7za.exe
+
+Unicode true
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+
+!ifndef STAGE_DIR
+  !define STAGE_DIR "..\dist\stage"
+!endif
+!ifndef OUT_FILE
+  !define OUT_FILE "..\dist\LinkBots-win7-Setup.exe"
+!endif
+; The app icon (assets\LinkBots.ico): the installer/uninstaller window icon and the shortcuts' icon.
+!ifndef ICON_FILE
+  !define ICON_FILE "${__FILEDIR__}\..\assets\LinkBots.ico"
+!endif
+; The .NET Framework 4.5 offline installer (NDP451-KB2858728-x86-x64-AllOS-ENU.exe).
+!ifndef NDP_FILE
+  !define NDP_FILE "${__FILEDIR__}\..\dist\deps\NDP451-KB2858728-x86-x64-AllOS-ENU.exe"
+!endif
+
+!define APP_NAME "LinkBots-win7"
+!define APP_VERSION "0.1.0"
+; .NET Framework 4.5 release key (4.5 or newer satisfies the shell).
+!define NET45_RELEASE 378389
+
+Name "${APP_NAME}"
+OutFile "${OUT_FILE}"
+; Per-user install, no elevation for the app itself: a silent /S install runs unattended without a
+; UAC prompt when the prerequisite is already present. The .NET 4.5 installer (only when missing)
+; needs administrator rights.
+InstallDir "$LOCALAPPDATA\LinkBots-win7"
+InstallDirRegKey HKCU "Software\LinkBots-win7" "InstallDir"
+RequestExecutionLevel user
+ShowInstDetails nevershow
+ShowUnInstDetails nevershow
+
+!define MUI_ICON "${ICON_FILE}"
+!define MUI_UNICON "${ICON_FILE}"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Var RebootNeeded
+
+Section "LinkBots-win7" SecInstall
+  SectionIn RO
+  SetDetailsPrint none
+  StrCpy $RebootNeeded 0
+
+  ; ---- prerequisite: .NET Framework 4.5 (or newer) ----
+  StrCpy $0 0
+  SetRegView 64
+  ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
+  ${If} $0 == ""
+    SetRegView 32
+    ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
+  ${EndIf}
+  SetRegView 64
+  ${If} $0 < ${NET45_RELEASE}
+    DetailPrint "Installing .NET Framework 4.5..."
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\ndp45.exe" "${NDP_FILE}"
+    nsExec::ExecToLog '"$PLUGINSDIR\ndp45.exe" /q /norestart'
+    Pop $1
+    ${If} $1 == 0
+      DetailPrint ".NET Framework 4.5 installed."
+    ${ElseIf} $1 == 3010
+      DetailPrint ".NET Framework 4.5 installed; a restart is required."
+      StrCpy $RebootNeeded 1
+    ${ElseIf} $1 == 1641
+      DetailPrint ".NET Framework 4.5 installed; a restart is required."
+      StrCpy $RebootNeeded 1
+    ${Else}
+      DetailPrint ".NET Framework 4.5 installer failed (exit code $1)."
+      ${If} ${Silent}
+        SetErrorLevel 3
+      ${Else}
+        MessageBox MB_ICONSTOP|MB_OK ".NET Framework 4.5 安装失败（退出码 $1）。请以管理员身份运行安装程序，或先手动安装 .NET Framework 4.5 后重试。"
+      ${EndIf}
+      Abort
+    ${EndIf}
+  ${EndIf}
+
+  ; ---- app payload (one 7z archive, unpacked with the bundled 7za) ----
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "/oname=$PLUGINSDIR\payload.7z" "${STAGE_DIR}\payload.7z"
+  File "/oname=$PLUGINSDIR\7za.exe" "${STAGE_DIR}\7za.exe"
+
+  CreateDirectory "$INSTDIR"
+  DetailPrint "正在解压…"
+  nsExec::ExecToLog '"$PLUGINSDIR\7za.exe" x "$PLUGINSDIR\payload.7z" -o"$INSTDIR" -y -bso0 -bsp0'
+  Pop $0
+  ${If} $0 != 0
+    ${If} ${Silent}
+      SetErrorLevel 1
+    ${Else}
+      MessageBox MB_ICONSTOP|MB_OK "解压安装文件失败（7z 退出码 $0）。请检查磁盘空间后重试。"
+    ${EndIf}
+    Abort
+  ${EndIf}
+  ${IfNot} ${FileExists} "$INSTDIR\app\LinkBots-win7.exe"
+    ${If} ${Silent}
+      SetErrorLevel 2
+    ${Else}
+      MessageBox MB_ICONSTOP|MB_OK "安装不完整：没有找到 $INSTDIR\app\LinkBots-win7.exe。请检查磁盘空间后重试。"
+    ${EndIf}
+    Abort
+  ${EndIf}
+
+  CreateDirectory "$INSTDIR\data"
+  CreateDirectory "$SMPROGRAMS"
+  CreateShortCut "$SMPROGRAMS\LinkBots-win7.lnk" "$INSTDIR\app\LinkBots-win7.exe" "" "$INSTDIR\app\LinkBots.ico" 0
+  CreateShortCut "$DESKTOP\LinkBots-win7.lnk" "$INSTDIR\app\LinkBots-win7.exe" "" "$INSTDIR\app\LinkBots.ico" 0
+
+  WriteUninstaller "$INSTDIR\app\uninstall.exe"
+  WriteRegStr HKCU "Software\LinkBots-win7" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "DisplayName" "LinkBots-win7"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "DisplayVersion" "${APP_VERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "DisplayIcon" "$INSTDIR\app\LinkBots-win7.exe,0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "UninstallString" "$\"$INSTDIR\app\uninstall.exe$\" /S"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "QuietUninstallString" "$\"$INSTDIR\app\uninstall.exe$\" /S"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "NoRepair" 1
+
+  ${If} $RebootNeeded == 1
+    ${If} ${Silent}
+      SetErrorLevel 3010
+    ${Else}
+      MessageBox MB_ICONINFORMATION|MB_OK "已安装 .NET Framework 4.5，需要重启电脑后生效。"
+    ${EndIf}
+  ${EndIf}
+  SetDetailsPrint both
+SectionEnd
+
+Section "Uninstall"
+  SetDetailsPrint none
+  ; $INSTDIR in the uninstaller is not reliable: read the value we wrote, else use $EXEDIR\.. .
+  ReadRegStr $INSTDIR HKCU "Software\LinkBots-win7" "InstallDir"
+  ${If} $INSTDIR == ""
+    StrCpy $INSTDIR "$EXEDIR\.."
+  ${EndIf}
+  ; Stop a running shell and its DSH Host (node.exe) / WebView2 / CUA / officecli children so their
+  ; files unlock.
+  nsExec::ExecToLog 'taskkill /F /IM LinkBots-win7.exe'
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command $\"Get-CimInstance Win32_Process | Where-Object { ($$_.Name -eq ''node.exe'' -or $$_.Name -eq ''msedgewebview2.exe'' -or $$_.Name -eq ''dsh-cua-windows.exe'' -or $$_.Name -eq ''dsoffice.exe'') -and ($$_.CommandLine -like ''*$INSTDIR*'') } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }$\"'
+  Sleep 800
+  Delete "$DESKTOP\LinkBots-win7.lnk"
+  Delete "$SMPROGRAMS\LinkBots-win7.lnk"
+  ; The whole install root (app + data), then the per-user state the shell wrote. A killed process
+  ; can hold its files for a moment: retry a few times.
+  RMDir /r "$INSTDIR"
+  RMDir /r "$APPDATA\LinkBots-win7"
+  Sleep 1500
+  RMDir /r "$INSTDIR"
+  RMDir /r "$APPDATA\LinkBots-win7"
+  Sleep 1500
+  RMDir /r "$INSTDIR"
+  RMDir /r "$APPDATA\LinkBots-win7"
+  DeleteRegKey HKCU "Software\LinkBots-win7"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7"
+SectionEnd

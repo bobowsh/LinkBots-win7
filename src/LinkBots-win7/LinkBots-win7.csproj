@@ -1,0 +1,74 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- .NET Framework 4.5: supported on Win7 SP1 x64 and every later Windows. It is not
+         preinstalled on Win7; the installer carries the .NET 4.5 offline installer and runs it
+         only when the Release key is missing or below 4.5 (378389). .NET 4.x is backward
+         compatible, so a machine with 4.6.1/4.8 already installed runs the app unchanged. -->
+    <TargetFramework>net45</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>LinkBotsWin7</RootNamespace>
+    <AssemblyName>LinkBots-win7</AssemblyName>
+    <Version>0.1.0</Version>
+    <!-- C# 6: the language version of Visual Studio 2015 (CodeMate-dsh.VS2015). Keep the source
+         free of C# 7+ syntax (discards, pattern variables, raw strings, ...). -->
+    <LangVersion>6</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\LinkBots.ico</ApplicationIcon>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <!-- WebView2 SDK 1.0.1108.44 (the same files LinkBotsCs ships, net45 assembly) from the local
+       lib\WebView2 folder: no NuGet needed offline. -->
+  <ItemGroup>
+    <Reference Include="Microsoft.Web.WebView2.Core">
+      <HintPath>..\..\lib\WebView2\Microsoft.Web.WebView2.Core.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Microsoft.Web.WebView2.WinForms">
+      <HintPath>..\..\lib\WebView2\Microsoft.Web.WebView2.WinForms.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="System.Web.Extensions">
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\lib\WebView2\WebView2Loader.dll" Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The startup page: the LinkBots boot page (LB mark, title, progress bar, failure block),
+       served from boot\ beside the exe over a virtual host name. -->
+  <ItemGroup>
+    <Content Include="boot\boot.html;boot\boot.css;boot\boot.js;boot\boot-chrome.css">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- The scripts injected into every page (polyfills for Chromium 109, desktop marker, frame,
+       boot bridge, ...) as embedded resources: PageInjection reads them in a fixed order. -->
+  <ItemGroup>
+    <EmbeddedResource Include="inject\polyfill.js" LogicalName="LinkBotsWin7.inject.polyfill.js" />
+    <EmbeddedResource Include="inject\desktop-marker.js" LogicalName="LinkBotsWin7.inject.desktop-marker.js" />
+    <EmbeddedResource Include="inject\hide-official-entries.js" LogicalName="LinkBotsWin7.inject.hide-official-entries.js" />
+    <EmbeddedResource Include="inject\frame.js" LogicalName="LinkBotsWin7.inject.frame.js" />
+    <EmbeddedResource Include="inject\boot-bridge.js" LogicalName="LinkBotsWin7.inject.boot-bridge.js" />
+    <EmbeddedResource Include="inject\boot-chrome.js" LogicalName="LinkBotsWin7.inject.boot-chrome.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\assets\LinkBots.ico" LogicalName="LinkBotsWin7.app.ico" />
+    <None Include="..\..\assets\LinkBots.ico" Link="LinkBots.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
+

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net45</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>LinkBotsWin7.Tests</RootNamespace>
+    <AssemblyName>LinkBots-win7.Tests</AssemblyName>
+    <!-- C# 6: same language version as the shell (VS2015 / CodeMate-dsh.VS2015). -->
+    <LangVersion>6</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\LinkBots-win7\LinkBots-win7.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+
+  <!-- The boot page ships beside the exe: the test checks the same files in its own output. -->
+  <ItemGroup>
+    <Content Include="..\..\src\LinkBots-win7\boot\boot.html;..\..\src\LinkBots-win7\boot\boot.css;..\..\src\LinkBots-win7\boot\boot.js;..\..\src\LinkBots-win7\boot\boot-chrome.css">
+      <Link>boot\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>
