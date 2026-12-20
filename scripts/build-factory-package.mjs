@@ -86,6 +86,9 @@ mkdirSync(installDir, { recursive: true })
 writeFileSync(join(installDir, 'factory-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8')
 // The installer runs this script with the runtime node.exe after unpacking factory.7z.
 copyFileSync(join(dirname(fileURLToPath(import.meta.url)), 'seed-factory.mjs'), join(installDir, 'seed-factory.mjs'))
+// The uninstaller deletes the install tree with this helper (NSIS's RMDir /r leaves the whole tree
+// behind on this payload), so it has to ship inside the payload as app\install\remove-tree.ps1.
+copyFileSync(join(dirname(fileURLToPath(import.meta.url)), 'remove-tree.ps1'), join(installDir, 'remove-tree.ps1'))
 
 const pkgStat = statSync(out7z)
 let pluginFiles = 0, skillFiles = 0, profileFiles = 0

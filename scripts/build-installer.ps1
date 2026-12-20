@@ -3,14 +3,14 @@
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
-#   powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -OutFile dist\LinkBots-win7-Setup.exe
+#   powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 -OutFile dist\LinkBots-0.3.0-rc.3-Setup.exe
 #
 # Inputs:
 #   dist\stage\app   the app tree assembled by scripts\build-runtime.ps1
 #   dist\deps\NDP451-KB2858728-x86-x64-AllOS-ENU.exe  the .NET Framework 4.5 offline installer
 #   ../../assets/LinkBots.ico
 #
-# Output (dist\): LinkBots-win7-Setup.exe + NDP451-KB2858728-x86-x64-AllOS-ENU.exe (standalone .NET
+# Output (dist\): LinkBots-0.3.0-rc.3-Setup.exe + NDP451-KB2858728-x86-x64-AllOS-ENU.exe (standalone .NET
 # 4.5.1 offline installer) + WebView2-Fixed-109.0.1518.78-Setup.exe (standalone WebView2 installer).
 # The Setup no longer embeds either prerequisite: it runs the .NET installer from beside itself only
 # when NDP\v4\Full Release < 378389, and runs the WebView2 installer (silently, into
@@ -28,7 +28,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $AppDir) { $AppDir = Join-Path $root 'dist\stage\app' }
 if (-not $NdpExe) { $NdpExe = Join-Path $root 'dist\deps\NDP451-KB2858728-x86-x64-AllOS-ENU.exe' }
-if (-not $OutFile) { $OutFile = Join-Path $root 'dist\LinkBots-win7-Setup.exe' }
+if (-not $OutFile) { $OutFile = Join-Path $root 'dist\LinkBots-0.3.0-rc.3-Setup.exe' }
 if (-not $IconFile) { $IconFile = Join-Path $root 'assets\LinkBots.ico' }
 if (-not (Test-Path -LiteralPath $AppDir)) { throw "missing app tree: $AppDir (run scripts\build-runtime.ps1 first)" }
 if (-not (Test-Path -LiteralPath $NdpExe)) { throw "missing .NET 4.5 offline installer: $NdpExe" }

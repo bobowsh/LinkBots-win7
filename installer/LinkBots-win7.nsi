@@ -3,7 +3,7 @@
 ; Installs the WinForms shell (net45) + the DSH 0.3.0-rc.3 runtime patched by dsh-win7
 ; (Win7-patched node.exe under primary-runtime, win7-runtime-overlay, Python, pwsh) + WebView2 Fixed Version
 ; 109.0.1518.78 + the LinkBots factory payload. Layout: install root <root>, with
-;   <root>\app  - LinkBots.exe and its files (runtime\, WebView2\, factory\, officecli\, boot\)
+;   <root>\app  - LinkBots.exe and its files (runtime\, factory\, boot\)
 ;   <root>\data - the DSH home (the shell's default DSH_HOME)
 ;
 ; Prerequisite: .NET Framework 4.5 (not preinstalled on Windows 7; Release >= 378389 under
@@ -29,7 +29,7 @@ Unicode true
   !define STAGE_DIR "..\dist\stage"
 !endif
 !ifndef OUT_FILE
-  !define OUT_FILE "..\dist\LinkBots-win7-Setup.exe"
+  !define OUT_FILE "..\dist\LinkBots-0.3.0-rc.3-Setup.exe"
 !endif
 ; The app icon (assets\LinkBots.ico): the installer/uninstaller window icon and the shortcuts' icon.
 !ifndef ICON_FILE
@@ -49,6 +49,11 @@ Unicode true
 !define APP_VERSION "0.1.0"
 ; .NET Framework 4.5 release key (4.5 or newer satisfies the shell).
 !define NET45_RELEASE 378389
+; The uninstall helper: deletes the install tree. NSIS's own `RMDir /r` fails on this tree (it reports
+; an error and leaves ~30k files behind), so the deletion is done by PowerShell, which handles the
+; deep paths; NSIS's RMDir stays as the fallback. The helper script is shipped in the payload
+; (app\install\remove-tree.ps1) and written to a temp file at uninstall time.
+!define REMOVE_TREE_NAME "remove-tree.ps1"
 
 Name "${APP_NAME}"
 OutFile "${OUT_FILE}"
@@ -366,26 +371,72 @@ SectionEnd
 
 Section "Uninstall"
   SetDetailsPrint none
-  ; $INSTDIR in the uninstaller is not reliable: read the value we wrote, else use $EXEDIR\.. .
+  ; ---- resolve the install directory ----
+  ; NSIS starts the uninstaller with $INSTDIR = the folder the uninstaller was written to
+  ; (...\app); $EXEDIR is NSIS's temporary copy (~\nsuX.tmp), so it must never be used as the
+  ; install root. Prefer what the installer wrote, then the parent of the uninstaller's own folder,
+  ; and only accept a candidate that really holds app\LinkBots.exe - without that check a missing
+  ; registry value could make the cleanup target an unrelated folder.
+  StrCpy $R0 $INSTDIR            ; ...\app - the uninstaller's own folder
   ReadRegStr $INSTDIR HKCU "Software\LinkBots-win7" "InstallDir"
-  ${If} $INSTDIR == ""
-    StrCpy $INSTDIR "$EXEDIR\.."
+  ${IfNot} ${FileExists} "$INSTDIR\app\LinkBots.exe"
+    StrCpy $0 "$R0\.."           ; ...\app -> install root
+    ${If} ${FileExists} "$0\app\LinkBots.exe"
+      StrCpy $INSTDIR $0
+    ${Else}
+      ; Last resort: the recorded install path from the registry's Uninstall key.
+      ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7" "InstallLocation"
+      ${If} $1 != ""
+      ${AndIf} ${FileExists} "$1\app\LinkBots.exe"
+        StrCpy $INSTDIR $1
+      ${EndIf}
+      ; Nothing that looks like our install: leave the tree alone rather than delete blindly.
+      ${IfNot} ${FileExists} "$INSTDIR\app\LinkBots.exe"
+        DetailPrint "未找到 LinkBots-win7 安装目录（跳过删除）：$INSTDIR"
+        Delete "$DESKTOP\LinkBots-win7.lnk"
+        Delete "$SMPROGRAMS\LinkBots-win7.lnk"
+        DeleteRegKey HKCU "Software\LinkBots-win7"
+        DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\LinkBots-win7"
+        Abort
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
-  ; Stop a running shell and its DSH Host (node.exe) / WebView2 / CUA / officecli children so their
-  ; files unlock. Win7 SP1 only has PowerShell 2.0 (no Get-CimInstance), so use the bundled pwsh 7
-  ; when present and fall back to Windows PowerShell with Get-WmiObject on PS 2.0. The install dir
-  ; goes through the environment (never interpolated into the script), so quotes in the path are safe.
+  ; The running shell and its DSH Host / WebView2 / CUA children are stopped inside
+  ; remove-tree.ps1, which matches them by their own executable path - never by command line (a
+  ; command line mentioning the install path belongs to an unrelated caller). The install dir goes
+  ; through the environment, so quotes in the path are safe.
   System::Call 'Kernel32::SetEnvironmentVariableW(w "LINKBOTS_UNINST_DIR", w "$INSTDIR")'
   StrCpy $9 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
   ${If} ${FileExists} "$INSTDIR\app\runtime\pwsh\pwsh.exe"
     StrCpy $9 "$INSTDIR\app\runtime\pwsh\pwsh.exe"
   ${EndIf}
-  nsExec::ExecToLog '"$9" -NoProfile -NonInteractive -Command $\"$$d = $$env:LINKBOTS_UNINST_DIR; if ($$d) { $$p = if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { Get-CimInstance Win32_Process } else { Get-WmiObject Win32_Process }; $$p | Where-Object { ($$_.Name -eq ''LinkBots.exe'' -or $$_.Name -eq ''node.exe'' -or $$_.Name -eq ''msedgewebview2.exe'' -or $$_.Name -eq ''dsh-cua-windows.exe'' -or $$_.Name -eq ''dsoffice.exe'') -and $$_.CommandLine -and $$_.CommandLine.IndexOf($$d, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } }$\"'
-  Sleep 800
   Delete "$DESKTOP\LinkBots-win7.lnk"
   Delete "$SMPROGRAMS\LinkBots-win7.lnk"
-  ; The whole install root (app + data), then the per-user state the shell wrote. A killed process
-  ; can hold its files for a moment: retry a few times.
+  ; ---- delete the install tree and the per-user state ----
+  ; NSIS's RMDir /r reports an error and leaves the whole tree behind on this payload (30k files,
+  ; deep paths), so the deletion runs in PowerShell (Remove-Item -Recurse -Force, which handles the
+  ; deep paths) and RMDir /r stays as the fallback. The helper script comes from the payload
+  ; (app\install\remove-tree.ps1); if it is missing we fall back to plain RMDir /r.
+  System::Call 'Kernel32::SetEnvironmentVariableW(w "LINKBOTS_UNINST_APPDATA", w "$APPDATA")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(w "LINKBOTS_UNINST_SCRIPT", w "$PLUGINSDIR\${REMOVE_TREE_NAME}")'
+  ${If} ${FileExists} "$INSTDIR\app\install\${REMOVE_TREE_NAME}"
+    CopyFiles "$INSTDIR\app\install\${REMOVE_TREE_NAME}" "$PLUGINSDIR\${REMOVE_TREE_NAME}"
+  ${EndIf}
+  ${If} ${FileExists} "$PLUGINSDIR\${REMOVE_TREE_NAME}"
+    ; pwsh 7 (.NET 6+) handles the long paths; Windows PowerShell 5.1 is the Win7 fallback.
+    StrCpy $8 "$9"
+    ${If} ${FileExists} "$INSTDIR\app\runtime\pwsh\pwsh.exe"
+      StrCpy $8 "$INSTDIR\app\runtime\pwsh\pwsh.exe"
+    ${EndIf}
+    nsExec::ExecToLog '"$8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\${REMOVE_TREE_NAME}"'
+    Pop $7
+    ${If} $7 == 0
+      DetailPrint "已删除安装目录。"
+    ${Else}
+      DetailPrint "删除安装目录失败（退出码 $7），改用内置方式。"
+    ${EndIf}
+  ${EndIf}
+  ; Fallback / retry: NSIS's own removal (a killed process can hold files for a moment).
   RMDir /r "$INSTDIR"
   RMDir /r "$APPDATA\LinkBots-win7"
   Sleep 1500

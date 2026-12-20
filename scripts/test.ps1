@@ -47,4 +47,12 @@ Write-Host '== WebView2 install decision (system pv vs bundled fallback) =='
 & $Node (Join-Path $root 'tests\webview2-install.test.mjs')
 if ($LASTEXITCODE -ne 0) { throw "WebView2 install decision tests failed: $LASTEXITCODE" }
 
+Write-Host '== LibreOffice removal + installer rename (DW-6 / #4) =='
+& $Node (Join-Path $root 'tests\libreoffice-removal.test.mjs')
+if ($LASTEXITCODE -ne 0) { throw "LibreOffice removal tests failed: $LASTEXITCODE" }
+
+Write-Host '== uninstall cleanup (install tree removal) =='
+& $Node (Join-Path $root 'tests\uninstall-cleanup.test.mjs')
+if ($LASTEXITCODE -ne 0) { throw "uninstall cleanup tests failed: $LASTEXITCODE" }
+
 Write-Host 'all tests passed'
