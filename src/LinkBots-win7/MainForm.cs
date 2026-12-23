@@ -175,6 +175,10 @@ namespace LinkBotsWin7
                         FactorySeed.MarkSeeded(dshHome);
                     }
                     if (!profileCreated) ProfileBootstrap.MergeBundles(dshHome, FactorySeed.Bundles);
+                    // The dsh-bots shared workspace defaults to <DSH home>\bots\workspace: point it
+                    // at this install's workspace root (a create or an upgrade; the user's own
+                    // id: bots entry is left alone).
+                    ProfileBootstrap.EnsureBotsWorkspace(dshHome, workspace);
                 }
 
                 var port = HostPort.Pick(Path.Combine(appData, "host-port.json"));

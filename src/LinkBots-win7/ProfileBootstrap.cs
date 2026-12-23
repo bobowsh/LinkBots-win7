@@ -16,6 +16,9 @@ namespace LinkBotsWin7
         /// <summary>The bundles the linkbot profile starts with: DSH's core and DSH Web.</summary>
         public static readonly string[] Bundles = new[] { "@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app" };
 
+        /// <summary>The dsh-bots bundle: its shared workspace defaults to &lt;DSH home&gt;\bots\workspace.</summary>
+        public const string BotsBundle = "@kadaliao/dsh-bots";
+
         private const string PatchTemplate = "# Your patch layer for this dsh profile, applied after every bundle layer:\n# a top-level YAML array of loader patch entries.\n[]\n";
 
         private const string PnpmWorkspace = "packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n";
@@ -53,6 +56,84 @@ namespace LinkBotsWin7
             if (!File.Exists(workspace)) { File.WriteAllText(workspace, PnpmWorkspace, new UTF8Encoding(false)); created = true; }
 
             return created;
+        }
+
+        /// <summary>
+        /// Point the dsh-bots plugin's shared workspace at <paramref name="workspace"/> (this shell's
+        /// workspace root, &lt;dshHome&gt;\workspace by default): the plugin's own default is
+        /// &lt;DSH home&gt;\bots\workspace. Writes a loader patch entry for the <c>bots</c> node in
+        /// the profile's cordis.patch.yml; a layer that already has an <c>id: bots</c> entry is the
+        /// user's own and is left alone. Returns true when the patch layer changed.
+        /// A loader patch entry replaces the node's whole config object (not a deep merge), so
+        /// enabled / workdirs are written again beside workdir.
+        /// </summary>
+        public static bool EnsureBotsWorkspace(string dshHome, string workspace)
+        {
+            try
+            {
+                var patch = Path.Combine(ShellPaths.ProfileDir(dshHome), "cordis.patch.yml");
+                var text = File.Exists(patch) ? File.ReadAllText(patch) : string.Empty;
+                if (HasBotsEntry(text)) return false;
+                var entry = BotsWorkspacePatch(workspace);
+                string next;
+                if (text.Trim().Length == 0)
+                {
+                    next = entry;
+                }
+                else
+                {
+                    // Only the placeholder is the last non-empty line reading "[]" (trimmed); an
+                    // indented `items: []` is a value, not the placeholder.
+                    var body = text.TrimEnd();
+                    var at = body.LastIndexOf('\n');
+                    var lastLine = at >= 0 ? body.Substring(at + 1) : body;
+                    if (lastLine.Trim() == "[]") next = body.Substring(0, at + 1) + entry;
+                    else next = body + "\n" + entry;
+                }
+                var temp = patch + ".tmp";
+                File.WriteAllText(temp, next, new UTF8Encoding(false));
+                try
+                {
+                    File.Replace(temp, patch, null);
+                }
+                catch
+                {
+                    File.Copy(temp, patch, true);
+                    File.Delete(temp);
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>The <c>- id: bots</c> loader patch entry that sets the shared workspace.</summary>
+        public static string BotsWorkspacePatch(string workspace)
+        {
+            var path = (workspace ?? string.Empty).Replace('\\', '/').Replace("'", "''");
+            return "- id: bots\n"
+                + "  config:\n"
+                + "    enabled: true\n"
+                + "    workdir: '" + path + "'\n"
+                + "    workdirs: {}\n";
+        }
+
+        private static bool HasBotsEntry(string text)
+        {
+            foreach (var line in text.Split('\n'))
+            {
+                // Strip an inline comment first: `- id: bots # ...` is the user's entry too.
+                var bare = line;
+                var hash = bare.IndexOf('#');
+                if (hash >= 0) bare = bare.Substring(0, hash);
+                bare = bare.Trim();
+                if (!bare.StartsWith("- id:", StringComparison.Ordinal)) continue;
+                var value = bare.Substring("- id:".Length).Trim().Trim('"', '\'');
+                if (value == "bots") return true;
+            }
+            return false;
         }
 
         /// <summary>

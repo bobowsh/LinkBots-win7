@@ -175,6 +175,46 @@ namespace LinkBotsWin7.Tests
             Check(File.Exists(Path.Combine(home, "profiles", "linkbot", "pnpm-workspace.yaml")), "ProfileBootstrap writes pnpm-workspace.yaml");
             Check(!ProfileBootstrap.Ensure(home), "ProfileBootstrap is a no-op on an existing profile");
 
+            // ---- ProfileBootstrap.EnsureBotsWorkspace ----
+            var botsHome = Path.Combine(temp, "dshhome-bots");
+            ProfileBootstrap.Ensure(botsHome, FactorySeed.Bundles);
+            Check(ProfileBootstrap.EnsureBotsWorkspace(botsHome, @"D:\LinkBots\data\workspace"), "EnsureBotsWorkspace writes the dsh-bots workspace entry");
+            var botsPatch = File.ReadAllText(Path.Combine(botsHome, "profiles", "linkbot", "cordis.patch.yml"));
+            Check(botsPatch.Contains("- id: bots") && botsPatch.Contains("workdir: 'D:/LinkBots/data/workspace'"),
+                "EnsureBotsWorkspace points the bots workdir at the workspace root");
+            Check(botsPatch.Contains("enabled: true") && botsPatch.Contains("workdirs: {}"),
+                "EnsureBotsWorkspace repeats the plugin's whole config object (enabled, workdirs)");
+            Check(!botsPatch.Contains("[]"), "EnsureBotsWorkspace replaces the [] placeholder");
+            Check(!ProfileBootstrap.EnsureBotsWorkspace(botsHome, @"D:\LinkBots\data\workspace"), "EnsureBotsWorkspace is a no-op once the entry is there");
+            var ownBotsHome = Path.Combine(temp, "dshhome-bots-own");
+            ProfileBootstrap.Ensure(ownBotsHome);
+            var ownBotsPatch = Path.Combine(ownBotsHome, "profiles", "linkbot", "cordis.patch.yml");
+            File.WriteAllText(ownBotsPatch, "- id: bots\n  config:\n    workdir: 'C:/mine'\n");
+            Check(!ProfileBootstrap.EnsureBotsWorkspace(ownBotsHome, @"D:\LinkBots\data\workspace"), "EnsureBotsWorkspace leaves a user's own id: bots entry alone");
+            Check(File.ReadAllText(ownBotsPatch).Contains("C:/mine"), "EnsureBotsWorkspace keeps the user's own id: bots patch");
+            var addBotsHome = Path.Combine(temp, "dshhome-bots-add");
+            ProfileBootstrap.Ensure(addBotsHome);
+            var addBotsPatch = Path.Combine(addBotsHome, "profiles", "linkbot", "cordis.patch.yml");
+            File.WriteAllText(addBotsPatch, "- id: llm-pi-ai\n  config: {}\n");
+            Check(ProfileBootstrap.EnsureBotsWorkspace(addBotsHome, @"D:\LinkBots\data\workspace"), "EnsureBotsWorkspace appends to a patch layer that has other entries");
+            Check(File.ReadAllText(addBotsPatch).Contains("- id: llm-pi-ai") && File.ReadAllText(addBotsPatch).Contains("- id: bots"),
+                "EnsureBotsWorkspace keeps the existing entries and adds the bots one");
+            var indentedHome = Path.Combine(temp, "dshhome-bots-indented");
+            ProfileBootstrap.Ensure(indentedHome);
+            var indentedPatch = Path.Combine(indentedHome, "profiles", "linkbot", "cordis.patch.yml");
+            File.WriteAllText(indentedPatch, "- id: something\n  config:\n    items: []\n");
+            Check(ProfileBootstrap.EnsureBotsWorkspace(indentedHome, @"D:\LinkBots\data\workspace"), "EnsureBotsWorkspace appends after an indented [] value");
+            var indentedText = File.ReadAllText(indentedPatch);
+            Check(indentedText.Contains("items: []\n- id: bots\n") && !indentedText.Contains("[]- id: bots"),
+                "an indented [] value is not taken for the empty placeholder");
+            var commentHome = Path.Combine(temp, "dshhome-bots-comment");
+            ProfileBootstrap.Ensure(commentHome);
+            var commentPatch = Path.Combine(commentHome, "profiles", "linkbot", "cordis.patch.yml");
+            var commentText = "- id: bots # 自定义工作区\n  config:\n    workdir: 'C:/mine'\n";
+            File.WriteAllText(commentPatch, commentText);
+            Check(!ProfileBootstrap.EnsureBotsWorkspace(commentHome, @"D:\LinkBots\data\workspace"), "EnsureBotsWorkspace sees an id: bots entry with an inline comment");
+            Check(File.ReadAllText(commentPatch) == commentText, "an id: bots entry with an inline comment is left alone");
+
             // ---- FactorySeed ----
             Check(Array.IndexOf(FactorySeed.Bundles, "@kadaliao/dsh-bots") >= 0 && Array.IndexOf(FactorySeed.Bundles, "dsh-screenshot") >= 0
                 && Array.IndexOf(FactorySeed.Bundles, "dshmarket") >= 0, "FactorySeed.Bundles carries the LinkBots factory bundles");
